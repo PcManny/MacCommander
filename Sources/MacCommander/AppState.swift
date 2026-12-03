@@ -1,0 +1,618 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum SheetKind: Identifiable {
+    case transfer(move: Bool, sources: [URL], destination: URL)
+    case newFolder
+    case rename(URL)
+    case delete([URL])
+    case gotoFolder
+    case connectServer
+    case info(FileItem)
+
+    var id: String {
+        switch self {
+        case .transfer(let m, _, _): return m ? "move" : "copy"
+        case .newFolder: return "newFolder"
+        case .rename: return "rename"
+        case .delete: return "delete"
+        case .gotoFolder: return "goto"
+        case .connectServer: return "connect"
+        case .info: return "info"
+        }
+    }
+}
+
+struct ProgressInfo {
+    var title: String
+    var current: String
+    var done: Int
+    var total: Int
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    let left: PaneModel
+    let right: PaneModel
+    @Published var active: Side = .left
+    @Published var showHidden = UserDefaults.standard.bool(forKey: "showHidden") {
+        didSet {
+            UserDefaults.standard.set(showHidden, forKey: "showHidden")
+            left.showHidden = showHidden
+            right.showHidden = showHidden
+        }
+    }
+    @Published var sheet: SheetKind?
+    @Published var progress: ProgressInfo?
+    @Published var quickLookURL: URL?
+    @Published var showConnections = false
+
+    private var keyMonitor: Any?
+    private var cancelRequested = false
+
+    init() {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        let d = UserDefaults.standard
+        let l = d.string(forKey: "leftPath").map { URL(fileURLWithPath: $0) } ?? home
+        let r = d.string(forKey: "rightPath").map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: "/Applications")
+        left = PaneModel(url: fm.fileExists(atPath: l.path) ? l : home, key: "left")
+        right = PaneModel(url: fm.fileExists(atPath: r.path) ? r : home, key: "right")
+        let hidden = d.bool(forKey: "showHidden")
+        left.showHidden = hidden
+        right.showHidden = hidden
+    }
+
+    func saveState() {
+        // Server-Verbindungen werden nicht gemerkt – nach dem Neustart wieder der lokale Ordner
+        if left.currentURL.isFileURL { UserDefaults.standard.set(left.currentURL.path, forKey: "leftPath") }
+        if right.currentURL.isFileURL { UserDefaults.standard.set(right.currentURL.path, forKey: "rightPath") }
+    }
+
+    var activePane: PaneModel { active == .left ? left : right }
+    var otherPane: PaneModel { active == .left ? right : left }
+
+    func pane(_ side: Side) -> PaneModel { side == .left ? left : right }
+
+    func toggleActive() { active = (active == .left) ? .right : .left }
+
+    // MARK: - Keyboard
+
+    func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            return MainActor.assumeIsolated { self.handleKey(event) ? nil : event }
+        }
+    }
+
+    private func handleKey(_ e: NSEvent) -> Bool {
+        if sheet != nil || progress != nil { return false }
+        guard let win = e.window, !(win is NSPanel), win.attachedSheet == nil else {
+            if e.keyCode == 49, quickLookURL != nil { quickLookURL = nil; return true }
+            return false
+        }
+        // Texteingabe (Filterfeld) nicht stören – außer Tab/Escape
+        let typing = (win.firstResponder as? NSTextView)?.isFieldEditor == true
+        let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
+
+        switch e.keyCode {
+        case 48 where mods.isEmpty || mods == .shift: // Tab
+            if typing { return false }
+            toggleActive(); return true
+        case 53 where typing: // Escape im Filterfeld
+            activePane.filter = ""
+            win.makeFirstResponder(nil)
+            return true
+        default: break
+        }
+        if typing { return false }
+
+        switch (e.keyCode, mods) {
+        case (99, []): view(); return true              // F3
+        case (118, []): edit(); return true             // F4
+        case (96, []): askTransfer(move: false); return true // F5
+        case (97, []): askTransfer(move: true); return true  // F6
+        case (97, .shift), (120, []): askRename(); return true // ⇧F6 / F2
+        case (98, []): sheet = .newFolder; return true  // F7
+        case (100, []), (51, .command): askDelete(); return true // F8 / ⌘⌫
+        case (49, []): // Leertaste
+            if quickLookURL != nil { quickLookURL = nil } else { view() }
+            return true
+        case (36, []), (76, []): openSelection(); return true // Return
+        case (51, []): activePane.goUp(); return true   // Backspace
+        case (34, .command): showInfo(); return true     // ⌘I
+        case (40, .command): showConnections = true; return true // ⌘K
+        case (8, .command): copyToPasteboard(); return true
+        case (9, .command): paste(move: false); return true
+        case (9, [.command, .option]): paste(move: true); return true
+        default: return false
+        }
+    }
+
+    // MARK: - Aktionen
+
+    func openSelection() {
+        guard let item = activePane.focusedItem else { return }
+        activePane.open(item)
+    }
+
+    func view() {
+        guard let item = activePane.focusedItem, !item.isParent else { return }
+        if item.isRemote {
+            guard !item.isFolderLike else { NSSound.beep(); return }
+            let pane = activePane
+            Task { if let local = await pane.downloadTemp(item) { quickLookURL = local } }
+        } else {
+            quickLookURL = item.url
+        }
+    }
+
+    /// Ausgewähltes Objekt verstecken / wieder einblenden (wie „chflags hidden“)
+    func setHidden(_ hidden: Bool) {
+        let pane = activePane
+        let items = pane.selectedItems.filter { !$0.isRemote }
+        guard !items.isEmpty else { NSSound.beep(); return }
+        for item in items {
+            if item.name.hasPrefix(".") { continue }   // Punkt-Dateien sind immer versteckt
+            var url = item.url
+            var values = URLResourceValues()
+            values.isHidden = hidden
+            do { try url.setResourceValues(values) } catch { showError(error); return }
+            if hidden { pane.keepVisible.insert(item.url) }
+        }
+        pane.reload()
+    }
+
+    func showInfo() {
+        let pane = activePane
+        if let item = pane.focusedItem, !item.isParent {
+            sheet = .info(item)
+        } else if pane.currentURL.isFileURL {
+            sheet = .info(FileItem(url: pane.currentURL))
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    func edit() {
+        guard let item = activePane.focusedItem, !item.isParent, !item.isFolderLike else { NSSound.beep(); return }
+        let ws = NSWorkspace.shared
+        let app = ws.urlForApplication(toOpen: .plainText)
+            ?? ws.urlForApplication(withBundleIdentifier: "com.apple.TextEdit")
+        if item.isRemote {
+            activePane.openRemote(item, withApp: app)
+            return
+        }
+        if let app {
+            ws.open([item.url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            ws.open(item.url)
+        }
+    }
+
+    func askTransfer(move: Bool) {
+        let src = activePane.selectedURLs
+        guard !src.isEmpty else { NSSound.beep(); return }
+        sheet = .transfer(move: move, sources: src, destination: otherPane.currentURL)
+    }
+
+    func askRename() {
+        guard let item = activePane.focusedItem, !item.isParent else { NSSound.beep(); return }
+        sheet = .rename(item.url)
+    }
+
+    func askDelete() {
+        let src = activePane.selectedURLs
+        guard !src.isEmpty else { NSSound.beep(); return }
+        sheet = .delete(src)
+    }
+
+    func makeFolder(named name: String) {
+        let pane = activePane
+        if pane.isRemote {
+            guard let client = RemoteRegistry.shared.client(for: pane.currentURL) else { return }
+            let path = RemotePath.join(RemotePath.path(of: pane.currentURL), name)
+            Task {
+                do {
+                    try await client.makeDir(path)
+                    pane.selectAfterReload(RemotePath.url(pane.currentURL, path: path))
+                    pane.reload()
+                } catch { showError(error) }
+            }
+            return
+        }
+        let url = pane.currentURL.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            activePane.selectAfterReload(url)
+            activePane.reload()
+        } catch { showError(error) }
+    }
+
+    func rename(_ url: URL, to newName: String) {
+        guard !newName.isEmpty, newName != url.lastPathComponent else { return }
+        if !url.isFileURL {
+            guard let client = RemoteRegistry.shared.client(for: url) else { return }
+            let from = RemotePath.path(of: url)
+            let to = RemotePath.join((from as NSString).deletingLastPathComponent, newName)
+            Task {
+                do {
+                    try await client.rename(from, to: to)
+                    activePane.selectAfterReload(RemotePath.url(url, path: to))
+                    refreshBoth()
+                } catch { showError(error) }
+            }
+            return
+        }
+        let dst = url.deletingLastPathComponent().appendingPathComponent(newName)
+        do {
+            try FileManager.default.moveItem(at: url, to: dst)
+            activePane.selectAfterReload(dst)
+            refreshBoth()
+        } catch { showError(error) }
+    }
+
+    func delete(_ urls: [URL], permanently: Bool) {
+        if urls.contains(where: { !$0.isFileURL }) {
+            let dirs = Set((left.items + right.items).filter(\.isDirectory).map(\.url))
+            var clients: [URL: RemoteClient] = [:]
+            for u in urls { clients[u] = RemoteRegistry.shared.client(for: u) }
+            let c = clients
+            runRemote(title: "Lösche auf dem Server…", items: urls) { url in
+                guard let client = c[url] else { throw RemoteError(message: "Nicht verbunden") }
+                try await client.deleteItem(RemotePath.path(of: url), isDir: dirs.contains(url))
+            }
+            return
+        }
+        runBackground(title: permanently ? "Lösche…" : "In den Papierkorb…", items: urls) { url in
+            if permanently {
+                try FileManager.default.removeItem(at: url)
+            } else {
+                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            }
+        }
+    }
+
+    func gotoFolder(_ path: String) {
+        let expanded = (path as NSString).expandingTildeInPath
+        activePane.navigate(to: URL(fileURLWithPath: expanded))
+    }
+
+    func connectServer(_ address: String) {
+        var a = address.trimmingCharacters(in: .whitespaces)
+        if !a.contains("://") { a = "smb://" + a }
+        guard let url = URL(string: a) else { NSSound.beep(); return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func swapPanes() {
+        let l = left.currentURL, r = right.currentURL
+        left.navigate(to: r)
+        right.navigate(to: l)
+    }
+
+    func mirrorPane() { otherPane.navigate(to: activePane.currentURL) }
+
+    func refreshBoth() { left.reload(); right.reload() }
+
+    func openTerminal() {
+        guard !activePane.isRemote else { NSSound.beep(); return }
+        let ws = NSWorkspace.shared
+        guard let term = ws.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
+        ws.open([activePane.currentURL], withApplicationAt: term, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    func revealInFinder() {
+        guard !activePane.isRemote else { NSSound.beep(); return }
+        let urls = activePane.selectedURLs
+        if urls.isEmpty {
+            NSWorkspace.shared.open(activePane.currentURL)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting(urls)
+        }
+    }
+
+    func copyPath() {
+        let urls = activePane.selectedURLs
+        let text = (urls.isEmpty ? [activePane.currentURL] : urls)
+            .map { $0.isFileURL ? $0.path : $0.absoluteString }.joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    func copyToPasteboard() {
+        let urls = activePane.selectedURLs
+        guard !urls.isEmpty, !activePane.isRemote else { NSSound.beep(); return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(urls as [NSURL])
+    }
+
+    func paste(move: Bool) {
+        guard let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !urls.isEmpty else { NSSound.beep(); return }
+        transfer(urls, to: activePane.currentURL, move: move)
+    }
+
+    func compress() {
+        let urls = activePane.selectedURLs
+        guard !urls.isEmpty, !activePane.isRemote else { NSSound.beep(); return }
+        let dir = activePane.currentURL
+        let baseName = urls.count == 1 ? urls[0].deletingPathExtension().lastPathComponent : "Archiv"
+        let dest = uniqueURL(dir.appendingPathComponent(baseName + ".zip"))
+        progress = ProgressInfo(title: "Komprimiere…", current: dest.lastPathComponent, done: 0, total: 1)
+        Task.detached {
+            let p = Process()
+            p.currentDirectoryURL = dir
+            if urls.count == 1 {
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+                p.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", urls[0].path, dest.path]
+            } else {
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+                p.arguments = ["-r", "-y", "-q", dest.path] + urls.map(\.lastPathComponent)
+            }
+            do { try p.run(); p.waitUntilExit() } catch {}
+            await MainActor.run { [weak self] in
+                self?.progress = nil
+                self?.activePane.selectAfterReload(dest)
+                self?.refreshBoth()
+            }
+        }
+    }
+
+    // MARK: - Kopieren / Verschieben
+
+    private enum Conflict { case replace, skip, keepBoth, cancel }
+
+    func transfer(_ sources: [URL], to destDir: URL, move: Bool) {
+        var plan: [(src: URL, dst: URL, replace: Bool)] = []
+        var applyAll: Conflict?
+        let exists: (URL) -> Bool = { [unowned self] in self.itemExists($0) }
+
+        for src in sources {
+            var dst = destDir.isFileURL
+                ? destDir.appendingPathComponent(src.lastPathComponent)
+                : RemotePath.url(destDir, path: RemotePath.join(RemotePath.path(of: destDir), src.lastPathComponent))
+            if RemotePath.key(src) == RemotePath.key(dst),
+               dst.standardizedFileURL.path.hasPrefix(src.standardizedFileURL.path + "/") {
+                showMessage("„\(src.lastPathComponent)“ kann nicht in sich selbst kopiert werden.")
+                continue
+            }
+            if dst.standardizedFileURL == src.standardizedFileURL {
+                if move { continue }
+                dst = uniqueURL(dst, exists: exists)
+            }
+            var replace = false
+            if exists(dst) {
+                let (choice, all) = applyAll.map { ($0, true) } ?? askConflict(dst.lastPathComponent, remaining: sources.count > 1)
+                if all { applyAll = choice }
+                switch choice {
+                case .replace: replace = true
+                case .skip: continue
+                case .keepBoth: dst = uniqueURL(dst, exists: exists)
+                case .cancel: return
+                }
+            }
+            plan.append((src, dst, replace))
+        }
+        guard !plan.isEmpty else { return }
+
+        let title = move ? "Verschiebe…" : "Kopiere…"
+        if !destDir.isFileURL || sources.contains(where: { !$0.isFileURL }) {
+            transferRemote(plan, move: move, title: title)
+            return
+        }
+        progress = ProgressInfo(title: title, current: "", done: 0, total: plan.count)
+        cancelRequested = false
+        Task.detached {
+            var errors: [String] = []
+            for (i, step) in plan.enumerated() {
+                let cancelled = await MainActor.run { [weak self] () -> Bool in
+                    self?.progress?.current = step.src.lastPathComponent
+                    self?.progress?.done = i
+                    return self?.cancelRequested ?? true
+                }
+                if cancelled { break }
+                do {
+                    let fm = FileManager.default
+                    if step.replace { try fm.removeItem(at: step.dst) }
+                    if move { try fm.moveItem(at: step.src, to: step.dst) }
+                    else { try fm.copyItem(at: step.src, to: step.dst) }
+                } catch {
+                    errors.append("\(step.src.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+            let errs = errors
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.progress = nil
+                self.refreshBoth()
+                if !errs.isEmpty { self.showMessage(errs.joined(separator: "\n")) }
+            }
+        }
+    }
+
+    func cancelOperation() { cancelRequested = true }
+
+    /// Gibt es die Datei schon? Lokal über das Dateisystem, auf dem Server über die angezeigte Liste.
+    private func itemExists(_ url: URL) -> Bool {
+        if url.isFileURL { return FileManager.default.fileExists(atPath: url.path) }
+        let dir = url.deletingLastPathComponent()
+        for p in [left, right] where RemotePath.key(p.currentURL) == RemotePath.key(url)
+            && RemotePath.path(of: p.currentURL) == RemotePath.path(of: dir) {
+            return p.items.contains { $0.name == url.lastPathComponent && !$0.isParent }
+        }
+        return false
+    }
+
+    /// Kopieren/Verschieben, wenn ein Server beteiligt ist
+    private func transferRemote(_ plan: [(src: URL, dst: URL, replace: Bool)], move: Bool, title: String) {
+        let dirs = Set((left.items + right.items).filter(\.isDirectory).map(\.url))
+        var clients: [String: RemoteClient] = [:]
+        for step in plan {
+            for u in [step.src, step.dst] where !u.isFileURL {
+                clients[RemotePath.key(u)] = RemoteRegistry.shared.client(for: u)
+            }
+        }
+        let c = clients
+        progress = ProgressInfo(title: title, current: "", done: 0, total: plan.count)
+        cancelRequested = false
+        Task.detached {
+            var errors: [String] = []
+            for (i, step) in plan.enumerated() {
+                let cancelled = await MainActor.run { [weak self] () -> Bool in
+                    self?.progress?.current = step.src.lastPathComponent
+                    self?.progress?.done = i
+                    return self?.cancelRequested ?? true
+                }
+                if cancelled { break }
+                do {
+                    let srcDir: Bool = {
+                        if step.src.isFileURL {
+                            var d: ObjCBool = false
+                            FileManager.default.fileExists(atPath: step.src.path, isDirectory: &d)
+                            return d.boolValue
+                        }
+                        return dirs.contains(step.src)
+                    }()
+                    let srcClient = step.src.isFileURL ? nil : c[RemotePath.key(step.src)]
+                    let dstClient = step.dst.isFileURL ? nil : c[RemotePath.key(step.dst)]
+                    if !step.src.isFileURL && srcClient == nil || !step.dst.isFileURL && dstClient == nil {
+                        throw RemoteError(message: "Nicht verbunden")
+                    }
+                    let srcPath = RemotePath.path(of: step.src), dstPath = RemotePath.path(of: step.dst)
+
+                    if step.replace {
+                        if let dc = dstClient { try? await dc.deleteItem(dstPath, isDir: srcDir) }
+                        else { try? FileManager.default.removeItem(at: step.dst) }
+                    }
+                    switch (srcClient, dstClient) {
+                    case (nil, let dc?):            // Mac → Server
+                        try await dc.uploadItem(step.src, to: dstPath)
+                        if move { try FileManager.default.removeItem(at: step.src) }
+                    case (let sc?, nil):            // Server → Mac
+                        try await sc.downloadItem(srcPath, isDir: srcDir, to: step.dst)
+                        if move { try await sc.deleteItem(srcPath, isDir: srcDir) }
+                    case (let sc?, let dc?):        // Server → Server
+                        if move && sc === dc {
+                            try await sc.rename(srcPath, to: dstPath)
+                        } else {
+                            let tmp = TempFiles.newFolder().appendingPathComponent(step.src.lastPathComponent)
+                            try await sc.downloadItem(srcPath, isDir: srcDir, to: tmp)
+                            try await dc.uploadItem(tmp, to: dstPath)
+                            try? FileManager.default.removeItem(at: tmp.deletingLastPathComponent())
+                            if move { try await sc.deleteItem(srcPath, isDir: srcDir) }
+                        }
+                    case (nil, nil):
+                        break
+                    }
+                } catch {
+                    errors.append("\(step.src.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+            let errs = errors
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.progress = nil
+                self.refreshBoth()
+                if !errs.isEmpty { self.showMessage(errs.joined(separator: "\n")) }
+            }
+        }
+    }
+
+    private func runRemote(title: String, items: [URL], _ op: @escaping @Sendable (URL) async throws -> Void) {
+        progress = ProgressInfo(title: title, current: "", done: 0, total: items.count)
+        cancelRequested = false
+        Task.detached {
+            var errors: [String] = []
+            for (i, url) in items.enumerated() {
+                let cancelled = await MainActor.run { [weak self] () -> Bool in
+                    self?.progress?.current = url.lastPathComponent
+                    self?.progress?.done = i
+                    return self?.cancelRequested ?? true
+                }
+                if cancelled { break }
+                do { try await op(url) } catch { errors.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+            let errs = errors
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.progress = nil
+                self.refreshBoth()
+                if !errs.isEmpty { self.showMessage(errs.joined(separator: "\n")) }
+            }
+        }
+    }
+
+    private func runBackground(title: String, items: [URL], _ op: @escaping @Sendable (URL) throws -> Void) {
+        progress = ProgressInfo(title: title, current: "", done: 0, total: items.count)
+        cancelRequested = false
+        Task.detached {
+            var errors: [String] = []
+            for (i, url) in items.enumerated() {
+                let cancelled = await MainActor.run { [weak self] () -> Bool in
+                    self?.progress?.current = url.lastPathComponent
+                    self?.progress?.done = i
+                    return self?.cancelRequested ?? true
+                }
+                if cancelled { break }
+                do { try op(url) } catch { errors.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+            let errs = errors
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.progress = nil
+                self.refreshBoth()
+                if !errs.isEmpty { self.showMessage(errs.joined(separator: "\n")) }
+            }
+        }
+    }
+
+    private func askConflict(_ name: String, remaining: Bool) -> (Conflict, Bool) {
+        let a = NSAlert()
+        a.messageText = "„\(name)“ existiert bereits."
+        a.informativeText = "Was soll passieren?"
+        a.addButton(withTitle: "Ersetzen")
+        a.addButton(withTitle: "Beide behalten")
+        a.addButton(withTitle: "Überspringen")
+        a.addButton(withTitle: "Abbrechen")
+        if remaining {
+            a.showsSuppressionButton = true
+            a.suppressionButton?.title = "Für alle weiteren übernehmen"
+        }
+        let r = a.runModal()
+        let all = a.suppressionButton?.state == .on
+        switch r {
+        case .alertFirstButtonReturn: return (.replace, all)
+        case .alertSecondButtonReturn: return (.keepBoth, all)
+        case .alertThirdButtonReturn: return (.skip, all)
+        default: return (.cancel, false)
+        }
+    }
+
+    func uniqueURL(_ url: URL, exists: ((URL) -> Bool)? = nil) -> URL {
+        let exists = exists ?? { FileManager.default.fileExists(atPath: $0.path) }
+        guard exists(url) else { return url }
+        let dir = url.deletingLastPathComponent()
+        let ext = url.pathExtension
+        let base = url.deletingPathExtension().lastPathComponent
+        var n = 1
+        while true {
+            let name = n == 1 ? "\(base) Kopie" : "\(base) Kopie \(n)"
+            let candidate = dir.appendingPathComponent(ext.isEmpty ? name : "\(name).\(ext)")
+            if !exists(candidate) { return candidate }
+            n += 1
+        }
+    }
+
+    func showError(_ error: Error) { showMessage(error.localizedDescription) }
+
+    func showMessage(_ text: String) {
+        let a = NSAlert()
+        a.alertStyle = .warning
+        a.messageText = "Fehler"
+        a.informativeText = text
+        a.runModal()
+    }
+}

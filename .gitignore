@@ -1,0 +1,8 @@
+.build/
+build/
+.swiftpm/
+*.xcodeproj/xcuserdata
+*.zip
+.DS_Store
+CLAUDE.md
+.claude/
