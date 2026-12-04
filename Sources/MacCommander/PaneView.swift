@@ -398,6 +398,7 @@ struct PathHeader: View {
 // MARK: - Statuszeile
 
 struct StatusLine: View {
+    @EnvironmentObject var state: AppState
     @ObservedObject var pane: PaneModel
     let side: Side
     let isActive: Bool
@@ -423,6 +424,16 @@ struct StatusLine: View {
                 }
                 .buttonStyle(.link)
                 .font(.system(size: 11))
+            } else if NetworkLogin.isNetworkVolume(pane.currentURL) {
+                Image(systemName: "network").foregroundStyle(.orange)
+                Text(pane.volumeName)
+                Button("Als Benutzer anmelden…") {
+                    state.active = side
+                    state.networkLogin(for: pane.currentURL)
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11))
+                .help("Mit Name und Passwort anmelden und eine andere Freigabe öffnen, z. B. den Benutzerordner")
             } else {
                 Image(systemName: "internaldrive").foregroundStyle(.secondary)
                 Text("\(ByteCountFormatter.string(fromByteCount: pane.freeSpace, countStyle: .file)) frei")

@@ -475,7 +475,7 @@ final class AppState: ObservableObject {
                 pane.navigate(to: mount)
             } catch {
                 pane.isLoading = false
-                showMessage(error.localizedDescription)
+                if !(error is AdminAccess.CancelledError) { showMessage(error.localizedDescription) }
             }
         }
     }

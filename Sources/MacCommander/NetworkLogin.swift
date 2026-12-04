@@ -31,7 +31,7 @@ enum NetworkLogin {
     static func askCredentials(host: String) -> (user: String, password: String)? {
         let a = NSAlert()
         a.messageText = "Als Benutzer anmelden"
-        a.informativeText = "Melde dich mit Namen und Passwort eines Benutzers auf „\(host)“ an. Dann siehst du dessen ganzen Benutzerordner."
+        a.informativeText = "Melde dich mit Namen und Passwort eines Benutzers auf „\(host)“ an. Danach wählst du, welche Freigabe geöffnet wird (z. B. den Benutzerordner)."
         let user = NSTextField(frame: NSRect(x: 0, y: 30, width: 260, height: 24))
         user.placeholderString = "Benutzername"
         let pw = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
@@ -48,30 +48,27 @@ enum NetworkLogin {
         return (u, pw.stringValue)
     }
 
-    /// Bindet smb://host/Freigabe mit Benutzer und Passwort ein. Probiert zuerst den Benutzerordner.
+    /// Meldet sich bei smb://host an. macOS zeigt danach die Liste der Freigaben zur Auswahl
+    /// (Benutzerordner, Macintosh HD, öffentliche Ordner …).
     static func mount(host: String, user: String, password: String) async throws -> URL {
         try await Task.detached { () throws -> URL in
-            var lastError: Int32 = 0
-            for share in [user, "Macintosh HD"] {
-                var c = URLComponents()
-                c.scheme = "smb"; c.host = host; c.path = "/" + share
-                guard let url = c.url else { continue }
-                var points: Unmanaged<CFArray>?
-                let r = NetFSMountURLSync(url as CFURL, nil, user as CFString, password as CFString, nil, nil, &points)
-                if r == 0, let arr = points?.takeRetainedValue() as? [String], let first = arr.first {
-                    return URL(fileURLWithPath: first)
-                }
-                if r == EEXIST, let existing = mounted(host: host, share: share) { return existing }
-                lastError = r
-                if r == EAUTH || r == Int32(EACCES) || r == -6003 { break }   // falsches Passwort: nicht weiter probieren
+            var c = URLComponents()
+            c.scheme = "smb"; c.host = host
+            guard let url = c.url else { throw RemoteError(message: "Ungültige Serveradresse.") }
+            let openOptions: NSMutableDictionary = ["UIOption": "AllowUI"]
+            let mountOptions: NSMutableDictionary = ["MountAtMountDir": false]
+            var points: Unmanaged<CFArray>?
+            let r = NetFSMountURLSync(url as CFURL, nil, user as CFString, password as CFString,
+                                      openOptions as CFMutableDictionary, mountOptions as CFMutableDictionary, &points)
+            if r == 0, let arr = points?.takeRetainedValue() as? [String], let first = arr.first {
+                return URL(fileURLWithPath: first)
             }
-            let text: String
-            switch lastError {
-            case EAUTH, Int32(EACCES), -6003: text = "Benutzername oder Passwort falsch."
-            case Int32(ENOENT): text = "Auf dem anderen Mac ist für diesen Benutzer keine Freigabe eingeschaltet (Systemeinstellungen → Allgemein → Teilen → Dateifreigabe)."
-            default: text = "Anmeldung fehlgeschlagen (\(lastError)): \(String(cString: strerror(lastError)))"
+            switch r {
+            case Int32(ECANCELED), -128, -6008: throw AdminAccess.CancelledError()
+            case EAUTH, Int32(EACCES), -6003: throw RemoteError(message: "Benutzername oder Passwort falsch.")
+            case EEXIST: throw RemoteError(message: "Diese Freigabe ist schon eingebunden – in der Schnellleiste unter „Laufwerke“.")
+            default: throw RemoteError(message: "Anmeldung fehlgeschlagen (\(r)): \(String(cString: strerror(r)))")
             }
-            throw RemoteError(message: text)
         }.value
     }
 
