@@ -403,10 +403,15 @@ final class AppState: ObservableObject {
             transferRemote(plan, move: move, title: title)
             return
         }
+        transferLocal(plan, move: move, title: title, mayAskAdmin: true)
+    }
+
+    private func transferLocal(_ plan: [(src: URL, dst: URL, replace: Bool)], move: Bool, title: String, mayAskAdmin: Bool) {
         progress = ProgressInfo(title: title, current: "", done: 0, total: plan.count)
         cancelRequested = false
         Task.detached {
             var errors: [String] = []
+            var denied: [(src: URL, dst: URL, replace: Bool)] = []
             for (i, step) in plan.enumerated() {
                 let cancelled = await MainActor.run { [weak self] () -> Bool in
                     self?.progress?.current = step.src.lastPathComponent
@@ -420,15 +425,74 @@ final class AppState: ObservableObject {
                     if move { try fm.moveItem(at: step.src, to: step.dst) }
                     else { try fm.copyItem(at: step.src, to: step.dst) }
                 } catch {
-                    errors.append("\(step.src.lastPathComponent): \(error.localizedDescription)")
+                    if mayAskAdmin, AdminAccess.isPermissionError(error), AdminAccess.canOffer(for: step.src) {
+                        denied.append((step.src, step.dst, FileManager.default.fileExists(atPath: step.dst.path)))
+                    } else {
+                        errors.append("\(step.src.lastPathComponent): \(error.localizedDescription)")
+                    }
                 }
             }
-            let errs = errors
+            let errs = errors, retry = denied
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.progress = nil
                 self.refreshBoth()
                 if !errs.isEmpty { self.showMessage(errs.joined(separator: "\n")) }
+                if !retry.isEmpty { self.offerAdminRetry(retry, move: move, title: title) }
+            }
+        }
+    }
+
+    /// Zugriff verweigert (z. B. Dateien eines anderen Benutzers): Passwort abfragen, Zugriff erlauben, nochmal.
+    private func offerAdminRetry(_ plan: [(src: URL, dst: URL, replace: Bool)], move: Bool, title: String) {
+        let a = NSAlert()
+        a.messageText = "Zugriff verweigert"
+        a.informativeText = "„\(plan[0].src.lastPathComponent)“\(plan.count > 1 ? " und \(plan.count - 1) weitere" : "") gehören einem anderen Benutzer.\n\nMit einem Administrator-Passwort kann MacCommander das Lesen erlauben und es dann erneut versuchen."
+        a.addButton(withTitle: "Zugriff erlauben…")
+        a.addButton(withTitle: "Abbrechen")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            switch await AdminAccess.grantRead(plan.map(\.src)) {
+            case .success:
+                refreshBoth()
+                transferLocal(plan, move: move, title: title, mayAskAdmin: false)
+            case .failure(let e):
+                if !(e is AdminAccess.CancelledError) { showMessage(e.localizedDescription) }
+            }
+        }
+    }
+
+    /// Netzlaufwerk ohne Zugriff: mit Benutzer und Passwort anmelden, Benutzerordner in dieser Seite öffnen.
+    func networkLogin(for url: URL) {
+        guard let host = NetworkLogin.host(of: url) else { showMessage("Server nicht erkannt."); return }
+        guard let cred = NetworkLogin.askCredentials(host: host) else { return }
+        let pane = activePane
+        pane.isLoading = true
+        Task {
+            do {
+                let mount = try await NetworkLogin.mount(host: host, user: cred.user, password: cred.password)
+                pane.isLoading = false
+                pane.navigate(to: mount)
+            } catch {
+                pane.isLoading = false
+                showMessage(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Ordner eines anderen Benutzers öffnen: Passwort abfragen und Lesen erlauben.
+    func allowAdminAccess(for url: URL) {
+        let pane = activePane.currentURL == url ? activePane : (left.currentURL == url ? left : right)
+        pane.isLoading = true
+        Task {
+            let result = await AdminAccess.grantRead([url])
+            pane.isLoading = false
+            switch result {
+            case .success:
+                refreshBoth()
+                if !AdminAccess.readable(url) { showMessage(AdminAccess.stillBlockedMessage(url)) }
+            case .failure(let e):
+                if !(e is AdminAccess.CancelledError) { showMessage(e.localizedDescription) }
             }
         }
     }

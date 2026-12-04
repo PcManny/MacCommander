@@ -51,7 +51,7 @@ final class PaneModel: ObservableObject {
     @Published var loadError: String?
     @Published private(set) var freeSpace: Int64 = 0
     @Published private(set) var volumeName: String = ""
-    @Published private(set) var isLoading = false
+    @Published var isLoading = false
     @Published var viewMode: ViewMode {
         didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "viewMode." + storageKey) }
     }

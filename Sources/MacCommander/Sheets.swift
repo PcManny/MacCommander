@@ -142,13 +142,18 @@ struct SheetView: View {
         state.sheet = nil
         switch k {
         case .transfer(let move, let sources, let dest):
-            if value == Self.display(dest) {
+            if text == Self.display(dest) || value == Self.display(dest).trimmingCharacters(in: .whitespacesAndNewlines) {
                 state.transfer(sources, to: dest, move: move); return
             }
-            let path = (value as NSString).expandingTildeInPath
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
-                state.showMessage("Zielordner existiert nicht:\n\(path)"); return
+            // Ordnernamen dürfen mit Leerzeichen enden – erst den Text unverändert probieren
+            let raw = (text.trimmingCharacters(in: .newlines) as NSString).expandingTildeInPath
+            let trimmed = (value as NSString).expandingTildeInPath
+            func isFolder(_ p: String) -> Bool {
+                var isDir: ObjCBool = false
+                return FileManager.default.fileExists(atPath: p, isDirectory: &isDir) && isDir.boolValue
+            }
+            guard let path = [raw, trimmed].first(where: isFolder) else {
+                state.showMessage("Zielordner existiert nicht:\n\(trimmed)"); return
             }
             state.transfer(sources, to: URL(fileURLWithPath: path), move: move)
         case .newFolder:
@@ -159,7 +164,9 @@ struct SheetView: View {
         case .delete(let urls):
             state.delete(urls, permanently: permanent)
         case .gotoFolder:
-            state.gotoFolder(value)
+            let raw = text.trimmingCharacters(in: .newlines)
+            let rawExists = FileManager.default.fileExists(atPath: (raw as NSString).expandingTildeInPath)
+            state.gotoFolder(rawExists ? raw : value)
         case .connectServer:
             UserDefaults.standard.set(value, forKey: "lastServer")
             state.connectServer(value)

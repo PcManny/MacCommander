@@ -125,6 +125,23 @@ struct PaneView: View {
                     Text(err).multilineTextAlignment(.center).foregroundStyle(.secondary)
                     if pane.isRemote {
                         Button("Verbindungen öffnen…") { state.showConnections = true }
+                    } else if NetworkLogin.isNetworkVolume(pane.currentURL) {
+                        Button("Mit Benutzername und Passwort anmelden…") {
+                            state.active = side
+                            state.networkLogin(for: pane.currentURL)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Text("Hier bist du nur Gast. Mit Name und Passwort eines Benutzers auf dem anderen Mac siehst du dessen ganzen Benutzerordner.")
+                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    } else if AdminAccess.canOffer(for: pane.currentURL) {
+                        Button("Zugriff erlauben (Administrator-Passwort)…") {
+                            state.allowAdminAccess(for: pane.currentURL)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Text("Der Ordner gehört einem anderen Benutzer. Nach Eingabe eines Administrator-Passworts darfst du dessen Dateien lesen und kopieren.")
+                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button("Festplattenvollzugriff…") { FullDiskAccess.shared.ask() }
+                            .controlSize(.small)
                     } else {
                         Button("Zugriff erlauben…") {
                             FullDiskAccess.shared.ask()
