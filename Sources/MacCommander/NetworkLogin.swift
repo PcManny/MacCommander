@@ -33,7 +33,7 @@ enum NetworkLogin {
         a.messageText = "Als Benutzer anmelden"
         a.informativeText = "Melde dich mit Namen und Passwort eines Benutzers auf „\(host)“ an. Dann siehst du dessen ganzen Benutzerordner."
         let user = NSTextField(frame: NSRect(x: 0, y: 30, width: 260, height: 24))
-        user.placeholderString = "Benutzername (z. B. marc)"
+        user.placeholderString = "Benutzername"
         let pw = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         pw.placeholderString = "Passwort"
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 54))
