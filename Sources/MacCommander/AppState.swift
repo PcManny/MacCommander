@@ -266,11 +266,37 @@ final class AppState: ObservableObject {
             }
             return
         }
-        runBackground(title: permanently ? "Lösche…" : "In den Papierkorb…", items: urls) { url in
+        runBackground(title: permanently ? "Lösche…" : "In den Papierkorb…", items: urls,
+                      onDenied: { [weak self] denied in self?.offerAdminDelete(denied, permanently: permanently) }) { url in
             if permanently {
                 try FileManager.default.removeItem(at: url)
             } else {
                 try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            }
+        }
+    }
+
+    /// Löschen verweigert (Dateien eines anderen Benutzers): mit Administrator-Passwort erledigen.
+    private func offerAdminDelete(_ urls: [URL], permanently: Bool) {
+        let a = NSAlert()
+        a.messageText = "Zugriff verweigert"
+        a.informativeText = "„\(urls[0].lastPathComponent)“\(urls.count > 1 ? " und \(urls.count - 1) weitere" : "") gehören einem anderen Benutzer.\n\nMit einem Administrator-Passwort kann MacCommander \(permanently ? "sie endgültig löschen" : "sie in deinen Papierkorb legen")."
+        a.addButton(withTitle: permanently ? "Endgültig löschen…" : "In den Papierkorb…")
+        a.addButton(withTitle: "Abbrechen")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        progress = ProgressInfo(title: permanently ? "Lösche…" : "In den Papierkorb…", current: urls[0].lastPathComponent, done: 0, total: urls.count)
+        Task {
+            let r = await AdminAccess.modify(permanently ? .delete : .trash, paths: urls.map(\.path))
+            progress = nil
+            refreshBoth()
+            switch r {
+            case .success(let log):
+                let left = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+                if !left.isEmpty {
+                    showMessage("Nicht gelöscht: \(left.map(\.lastPathComponent).joined(separator: ", "))\n\n" + log.split(separator: "\n").suffix(6).joined(separator: "\n"))
+                }
+            case .failure(let e):
+                if !(e is AdminAccess.CancelledError) { showMessage(e.localizedDescription) }
             }
         }
     }
@@ -447,10 +473,27 @@ final class AppState: ObservableObject {
     private func offerAdminRetry(_ plan: [(src: URL, dst: URL, replace: Bool)], move: Bool, title: String) {
         let a = NSAlert()
         a.messageText = "Zugriff verweigert"
-        a.informativeText = "„\(plan[0].src.lastPathComponent)“\(plan.count > 1 ? " und \(plan.count - 1) weitere" : "") gehören einem anderen Benutzer.\n\nMit einem Administrator-Passwort kann MacCommander das Lesen erlauben und es dann erneut versuchen."
+        a.informativeText = "„\(plan[0].src.lastPathComponent)“\(plan.count > 1 ? " und \(plan.count - 1) weitere" : "") gehören einem anderen Benutzer.\n\nMit einem Administrator-Passwort kann MacCommander \(move ? "sie trotzdem verschieben" : "das Lesen erlauben und es dann erneut versuchen")."
         a.addButton(withTitle: "Zugriff erlauben…")
         a.addButton(withTitle: "Abbrechen")
         guard a.runModal() == .alertFirstButtonReturn else { return }
+        if move {
+            // Verschieben braucht Schreibrechte beim anderen Benutzer: direkt als Administrator verschieben
+            Task {
+                let r = await AdminAccess.modify(.move, paths: plan.flatMap { [$0.src.path, $0.dst.path] })
+                refreshBoth()
+                switch r {
+                case .success(let log):
+                    let left = plan.filter { FileManager.default.fileExists(atPath: $0.src.path) }
+                    if !left.isEmpty {
+                        showMessage("Nicht verschoben: \(left.map(\.src.lastPathComponent).joined(separator: ", "))\n\n" + log.split(separator: "\n").suffix(6).joined(separator: "\n"))
+                    }
+                case .failure(let e):
+                    if !(e is AdminAccess.CancelledError) { showMessage(e.localizedDescription) }
+                }
+            }
+            return
+        }
         Task {
             switch await AdminAccess.grantRead(plan.map(\.src)) {
             case .success:
@@ -590,6 +633,7 @@ final class AppState: ObservableObject {
         cancelRequested = false
         Task.detached {
             var errors: [String] = []
+            var denied: [URL] = []
             for (i, url) in items.enumerated() {
                 let cancelled = await MainActor.run { [weak self] () -> Bool in
                     self?.progress?.current = url.lastPathComponent
@@ -609,11 +653,13 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func runBackground(title: String, items: [URL], _ op: @escaping @Sendable (URL) throws -> Void) {
+    private func runBackground(title: String, items: [URL], onDenied: (@MainActor ([URL]) -> Void)? = nil,
+                               _ op: @escaping @Sendable (URL) throws -> Void) {
         progress = ProgressInfo(title: title, current: "", done: 0, total: items.count)
         cancelRequested = false
         Task.detached {
             var errors: [String] = []
+            var denied: [URL] = []
             for (i, url) in items.enumerated() {
                 let cancelled = await MainActor.run { [weak self] () -> Bool in
                     self?.progress?.current = url.lastPathComponent
@@ -621,14 +667,21 @@ final class AppState: ObservableObject {
                     return self?.cancelRequested ?? true
                 }
                 if cancelled { break }
-                do { try op(url) } catch { errors.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+                do { try op(url) } catch {
+                    if onDenied != nil, AdminAccess.isPermissionError(error), AdminAccess.canOffer(for: url) {
+                        denied.append(url)
+                    } else {
+                        errors.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                    }
+                }
             }
-            let errs = errors
+            let errs = errors, den = denied
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.progress = nil
                 self.refreshBoth()
                 if !errs.isEmpty { self.showMessage(errs.joined(separator: "\n")) }
+                if !den.isEmpty { onDenied?(den) }
             }
         }
     }
