@@ -26,8 +26,8 @@ struct PaneView: View {
                 .stroke(isActive ? side.accent : Color.gray.opacity(0.3), lineWidth: isActive ? 2 : 1)
         )
         .padding(2)
-        .contentShape(Rectangle())
-        .simultaneousGesture(TapGesture().onEnded { state.active = side })
+        // Klick irgendwo in die Seite macht sie aktiv – ohne Gesten, damit Ziehen (Drag & Drop) funktioniert
+        .background(MouseDownDetector { state.active = side })
     }
 
     private var fileTable: some View {
@@ -80,7 +80,7 @@ struct PaneView: View {
                 if item.isParent {
                     TableRow(item)
                 } else {
-                    TableRow(item).itemProvider { item.isRemote ? nil : NSItemProvider(contentsOf: item.url) }
+                    TableRow(item).itemProvider { item.isRemote ? nil : NSItemProvider(object: item.url as NSURL) }
                 }
             }
         }
@@ -182,7 +182,7 @@ struct PaneView: View {
             .onTapGesture { click(item) }
             .contextMenu { contextMenu(for: pane.selection.contains(item.id) ? pane.selection : [item.id]) }
         if item.isParent || item.isRemote { cell } else {
-            cell.onDrag { NSItemProvider(contentsOf: item.url) ?? NSItemProvider() }
+            cell.onDrag { NSItemProvider(object: item.url as NSURL) }
         }
     }
 
@@ -480,5 +480,39 @@ struct Thumb: View {
                 image = rep.nsImage
             }
         }
+    }
+}
+
+
+/// Meldet Mausklicks in diesen Bereich, ohne sie abzufangen (eine SwiftUI-Geste würde Drag & Drop blockieren).
+struct MouseDownDetector: NSViewRepresentable {
+    let onMouseDown: () -> Void
+
+    func makeNSView(context: Context) -> DetectorView {
+        let v = DetectorView()
+        v.onMouseDown = onMouseDown
+        return v
+    }
+
+    func updateNSView(_ v: DetectorView, context: Context) { v.onMouseDown = onMouseDown }
+
+    final class DetectorView: NSView {
+        var onMouseDown: (() -> Void)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                if let self, let w = self.window, event.window === w {
+                    let p = self.convert(event.locationInWindow, from: nil)
+                    if self.bounds.contains(p) { self.onMouseDown?() }
+                }
+                return event
+            }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }   // Klicks gehen durch
     }
 }
