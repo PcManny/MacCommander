@@ -323,6 +323,15 @@ final class AppState: ObservableObject {
 
     func refreshBoth() { left.reload(); right.reload() }
 
+    /// Neue E-Mail im Standard-Mailprogramm mit den Dateien als Anhang
+    func sendMail(_ urls: [URL]) {
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty, let service = NSSharingService(named: .composeEmail), service.canPerform(withItems: files) else {
+            showMessage("Es ist kein E-Mail-Programm eingerichtet."); return
+        }
+        service.perform(withItems: files)
+    }
+
     func openTerminal() {
         guard !activePane.isRemote else { NSSound.beep(); return }
         let ws = NSWorkspace.shared

@@ -80,7 +80,7 @@ struct PaneView: View {
                 if item.isParent {
                     TableRow(item)
                 } else {
-                    TableRow(item).draggable(item.url)
+                    TableRow(item).itemProvider { item.isRemote ? nil : NSItemProvider(contentsOf: item.url) }
                 }
             }
         }
@@ -181,7 +181,9 @@ struct PaneView: View {
             .contentShape(Rectangle())
             .onTapGesture { click(item) }
             .contextMenu { contextMenu(for: pane.selection.contains(item.id) ? pane.selection : [item.id]) }
-        if item.isParent { cell } else { cell.draggable(item.url) }
+        if item.isParent || item.isRemote { cell } else {
+            cell.onDrag { NSItemProvider(contentsOf: item.url) ?? NSItemProvider() }
+        }
     }
 
     @ViewBuilder
@@ -255,6 +257,7 @@ struct PaneView: View {
             Button("Komprimieren") { state.active = side; state.compress() }
             Divider()
             if !pane.isRemote {
+                Button("Per E-Mail senden") { state.sendMail(items.map(\.url)) }
                 Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting(items.map(\.url)) }
             }
             Button("Pfad kopieren") { state.active = side; state.copyPath() }

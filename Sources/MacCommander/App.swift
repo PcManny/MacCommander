@@ -64,6 +64,8 @@ struct AppCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .option])
             Button("Im Finder zeigen") { state.revealInFinder() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Per E-Mail senden") { state.sendMail(state.activePane.selectedURLs) }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
         }
 
         CommandMenu("Darstellung") {
