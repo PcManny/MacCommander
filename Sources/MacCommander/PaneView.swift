@@ -27,7 +27,16 @@ struct PaneView: View {
         )
         .padding(2)
         // Klick irgendwo in die Seite macht sie aktiv – ohne Gesten, damit Ziehen (Drag & Drop) funktioniert
-        .background(MouseDownDetector { state.active = side })
+        .background(MouseDownDetector(onMouseDown: { state.active = side }, dragURLs: { row in
+            guard pane.viewMode == .details, row < pane.items.count else { return [] }
+            let item = pane.items[row]
+            guard !item.isParent, !item.isRemote else { return [] }
+            // gezogene Zeile ist markiert → alle markierten mitnehmen
+            if pane.selection.contains(item.id) {
+                return pane.selectedItems.filter { !$0.isRemote }.map(\.url)
+            }
+            return [item.url]
+        }))
     }
 
     private var fileTable: some View {
@@ -484,33 +493,119 @@ struct Thumb: View {
 }
 
 
-/// Meldet Mausklicks in diesen Bereich, ohne sie abzufangen (eine SwiftUI-Geste würde Drag & Drop blockieren).
+/// Meldet Mausklicks in diesen Bereich, ohne sie abzufangen, und startet das Hinausziehen von Dateien
+/// aus der Liste selbst (die SwiftUI-Tabelle tut es nicht zuverlässig).
 struct MouseDownDetector: NSViewRepresentable {
     let onMouseDown: () -> Void
+    /// Zeile der Liste → Dateien, die gezogen werden sollen (leer = nichts ziehen)
+    var dragURLs: (Int) -> [URL] = { _ in [] }
 
     func makeNSView(context: Context) -> DetectorView {
         let v = DetectorView()
-        v.onMouseDown = onMouseDown
+        updateNSView(v, context: context)
         return v
     }
 
-    func updateNSView(_ v: DetectorView, context: Context) { v.onMouseDown = onMouseDown }
+    func updateNSView(_ v: DetectorView, context: Context) {
+        v.onMouseDown = onMouseDown
+        v.dragURLs = dragURLs
+    }
 
-    final class DetectorView: NSView {
+    final class DetectorView: NSView, NSDraggingSource {
         var onMouseDown: (() -> Void)?
+        var dragURLs: ((Int) -> [URL])?
         private var monitor: Any?
+        private var downEvent: NSEvent?
+        private var downRow: Int?
+        private var dragging = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-                if let self, let w = self.window, event.window === w {
-                    let p = self.convert(event.locationInWindow, from: nil)
-                    if self.bounds.contains(p) { self.onMouseDown?() }
-                }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+                self?.handle(event)
                 return event
             }
+        }
+
+        private func handle(_ event: NSEvent) {
+            guard let w = window, event.window === w else { return }
+            switch event.type {
+            case .leftMouseDown, .rightMouseDown:
+                downEvent = nil; downRow = nil; dragging = false
+                let p = convert(event.locationInWindow, from: nil)
+                guard bounds.contains(p) else { return }
+                onMouseDown?()
+                guard event.type == .leftMouseDown,
+                      let table = tableView(at: event.locationInWindow) else { return }
+                let row = table.row(at: table.convert(event.locationInWindow, from: nil))
+                if row >= 0 { downEvent = event; downRow = row; watchForDrag() }
+            case .leftMouseDragged:
+                guard !dragging, let down = downEvent, let row = downRow else { return }
+                let dx = event.locationInWindow.x - down.locationInWindow.x
+                let dy = event.locationInWindow.y - down.locationInWindow.y
+                guard dx * dx + dy * dy > 25 else { return }
+                let urls = dragURLs?(row) ?? []
+                guard !urls.isEmpty else { downEvent = nil; return }
+                dragging = true
+                startDrag(urls, from: down)
+            default:
+                downEvent = nil; downRow = nil
+            }
+        }
+
+        /// Die Liste verarbeitet das Ziehen in einer eigenen Schleife und gibt die Bewegungen nicht weiter.
+        /// Deshalb Maus beobachten: Taste noch gedrückt und 5 Punkte bewegt → Ziehen starten.
+        private var watchTimer: Timer?
+        private func watchForDrag() {
+            watchTimer?.invalidate()
+            let startScreen = NSEvent.mouseLocation
+            let t = Timer(timeInterval: 0.02, repeats: true) { [weak self] t in
+                guard let self, let down = self.downEvent, let row = self.downRow, !self.dragging else { t.invalidate(); return }
+                if NSEvent.pressedMouseButtons & 1 == 0 { t.invalidate(); self.downEvent = nil; return }
+                let p = NSEvent.mouseLocation
+                let dx = p.x - startScreen.x, dy = p.y - startScreen.y
+                guard dx * dx + dy * dy > 25 else { return }
+                t.invalidate()
+                let urls = self.dragURLs?(row) ?? []
+                guard !urls.isEmpty else { self.downEvent = nil; return }
+                self.dragging = true
+                self.startDrag(urls, from: down)
+            }
+            RunLoop.main.add(t, forMode: .common)
+            watchTimer = t
+        }
+
+        private func tableView(at windowPoint: NSPoint) -> NSTableView? {
+            guard let content = window?.contentView else { return nil }
+            var v = content.hitTest(content.convert(windowPoint, from: nil))
+            while let cur = v {
+                if let t = cur as? NSTableView { return t }
+                v = cur.superview
+            }
+            return nil
+        }
+
+        private func startDrag(_ urls: [URL], from event: NSEvent) {
+            let start = convert(event.locationInWindow, from: nil)
+            let items: [NSDraggingItem] = urls.enumerated().map { i, url in
+                let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+                let icon = NSWorkspace.shared.icon(forFile: url.path)
+                let off = CGFloat(min(i, 4)) * 6
+                item.setDraggingFrame(NSRect(x: start.x - 16 + off, y: start.y - 16 - off, width: 32, height: 32), contents: icon)
+                return item
+            }
+            let session = beginDraggingSession(with: items, event: event, source: self)
+            session.animatesToStartingPositionsOnCancelOrFail = true
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            .copy   // immer nur kopieren, Original bleibt
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            dragging = false; downEvent = nil; downRow = nil
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }   // Klicks gehen durch
