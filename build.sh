@@ -6,7 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 APP="build/MacCommander.app"
-VERSION="1.1.0"
+VERSION="1.2.0"
 # Build-Nummer = Anzahl der Git-Commits → steigt mit jedem Stand automatisch
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
