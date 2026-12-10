@@ -27,15 +27,10 @@ struct PaneView: View {
         )
         .padding(2)
         // Klick irgendwo in die Seite macht sie aktiv – ohne Gesten, damit Ziehen (Drag & Drop) funktioniert
-        .background(MouseDownDetector(onMouseDown: { state.active = side }, dragURLs: { row in
-            guard pane.viewMode == .details, row >= 0, row < pane.items.count else { return [] }
+        .background(MouseDownDetector(onMouseDown: { state.active = side }, dragURL: { row in
+            guard pane.viewMode == .details, row >= 0, row < pane.items.count else { return nil }
             let item = pane.items[row]
-            guard !item.isParent, !item.isRemote else { return [] }
-            // gezogene Zeile ist markiert → alle markierten mitnehmen
-            if pane.selection.contains(item.id) {
-                return pane.selectedItems.filter { !$0.isRemote }.map(\.url)
-            }
-            return [item.url]
+            return item.isParent || item.isRemote ? nil : item.url
         }))
     }
 
@@ -89,7 +84,7 @@ struct PaneView: View {
                 if item.isParent {
                     TableRow(item)
                 } else {
-                    TableRow(item).itemProvider { item.isRemote ? nil : NSItemProvider(object: item.url as NSURL) }
+                    TableRow(item)
                 }
             }
         }
@@ -494,13 +489,12 @@ struct Thumb: View {
 
 
 /// Meldet Mausklicks in diesen Bereich, ohne sie abzufangen (eine SwiftUI-Geste würde Drag & Drop blockieren),
-/// und startet das Hinausziehen aus der Liste selbst: Die SwiftUI-Liste startet kein Ziehen.
-/// Ein Klick auf eine Zeile wird kurz beobachtet: Bewegt sich die Maus, wird gezogen. Sonst wird der Klick
-/// unverändert an die Liste nachgereicht (Markieren, Doppelklick usw. bleiben wie gewohnt).
+/// und schaltet in der Liste das normale Ziehen von macOS ein (die SwiftUI-Liste liefert selbst keine Dateien).
+/// Klicks werden nicht verändert – Markieren, Doppelklick usw. macht die Liste wie gewohnt selbst.
 struct MouseDownDetector: NSViewRepresentable {
     let onMouseDown: () -> Void
-    /// Zeile der Liste → Dateien, die beim Ziehen mitgehen (leer = Zeile nicht ziehbar)
-    var dragURLs: (Int) -> [URL] = { _ in [] }
+    /// Zeile der Liste → Datei, die beim Ziehen mitgeht (nil = Zeile nicht ziehbar)
+    var dragURL: (Int) -> URL? = { _ in nil }
 
     func makeNSView(context: Context) -> DetectorView {
         let v = DetectorView()
@@ -510,53 +504,30 @@ struct MouseDownDetector: NSViewRepresentable {
 
     func updateNSView(_ v: DetectorView, context: Context) {
         v.onMouseDown = onMouseDown
-        v.dragURLs = dragURLs
+        v.dragURL = dragURL
     }
 
-    final class DetectorView: NSView, NSDraggingSource {
+    final class DetectorView: NSView {
         var onMouseDown: (() -> Void)?
-        var dragURLs: ((Int) -> [URL])?
+        var dragURL: ((Int) -> URL?)?
         private var monitor: Any?
-        private var replaying: TimeInterval = -1
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-                self?.handle(event) ?? event
+                self?.handle(event)
+                return event
             }
         }
 
-        private func handle(_ event: NSEvent) -> NSEvent? {
-            guard let w = window, event.window === w else { return event }
-            if event.timestamp == replaying { replaying = -1; return event }   // nachgereichter Klick
-            guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return event }
+        private func handle(_ event: NSEvent) {
+            guard let w = window, event.window === w,
+                  bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
             onMouseDown?()
-            guard event.type == .leftMouseDown,
-                  event.modifierFlags.intersection([.command, .shift, .control]).isEmpty,
-                  let table = tableView(at: event.locationInWindow) else { return event }
-            let row = table.row(at: table.convert(event.locationInWindow, from: nil))
-            guard row >= 0, let urls = dragURLs?(row), !urls.isEmpty else { return event }
-
-            while true {
-                guard let next = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp],
-                                             until: Date(timeIntervalSinceNow: 5), inMode: .eventTracking, dequeue: true) else {
-                    return event
-                }
-                if next.type == .leftMouseUp {
-                    // Kein Ziehen: Drücken + Loslassen unverändert an die Liste nachreichen
-                    replaying = event.timestamp
-                    NSApp.postEvent(next, atStart: true)
-                    NSApp.postEvent(event, atStart: true)
-                    return nil
-                }
-                let dx = next.locationInWindow.x - event.locationInWindow.x
-                let dy = next.locationInWindow.y - event.locationInWindow.y
-                if dx * dx + dy * dy > 16 {
-                    startDrag(urls, from: event)
-                    return nil
-                }
+            if let table = tableView(at: event.locationInWindow) {
+                TableDragSupport.enable(table) { [weak self] row in self?.dragURL?(row) }
             }
         }
 
@@ -570,23 +541,64 @@ struct MouseDownDetector: NSViewRepresentable {
             return nil
         }
 
-        private func startDrag(_ urls: [URL], from event: NSEvent) {
-            let start = convert(event.locationInWindow, from: nil)
-            let items: [NSDraggingItem] = urls.enumerated().map { i, url in
-                let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-                let icon = NSWorkspace.shared.icon(forFile: url.path)
-                let off = CGFloat(min(i, 4)) * 6
-                item.setDraggingFrame(NSRect(x: start.x - 16 + off, y: start.y - 16 - off, width: 32, height: 32), contents: icon)
-                return item
-            }
-            let session = beginDraggingSession(with: items, event: event, source: self)
-            session.animatesToStartingPositionsOnCancelOrFail = true
-        }
-
-        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-            .copy   // immer nur kopieren, Original bleibt
-        }
-
         override func hitTest(_ point: NSPoint) -> NSView? { nil }   // Klicks gehen durch
+    }
+}
+
+/// Bringt der SwiftUI-Liste (intern eine NSOutlineView) das Ziehen von Dateien bei:
+/// Die Tabelle darf Zeilen ziehen, und ihre Datenquelle liefert pro Zeile die Datei-URL.
+/// Den Rest (auch mehrere markierte Zeilen) erledigt macOS. Es wird immer nur kopiert.
+enum TableDragSupport {
+    private static var providers: [ObjectIdentifier: (Int) -> URL?] = [:]
+    private static var patched = Set<ObjectIdentifier>()
+
+    static func url(_ table: NSTableView, row: Int) -> URL? {
+        row >= 0 ? providers[ObjectIdentifier(table)]?(row) : nil
+    }
+
+    static func enable(_ table: NSTableView, provider: @escaping (Int) -> URL?) {
+        providers[ObjectIdentifier(table)] = provider
+        table.setDraggingSourceOperationMask(.copy, forLocal: false)
+        table.setDraggingSourceOperationMask(.copy, forLocal: true)
+        table.verticalMotionCanBeginDrag = true
+
+        // Tabelle: Ziehen erlauben, wenn alle betroffenen Zeilen Dateien sind
+        let tcls: AnyClass = type(of: table)
+        if !patched.contains(ObjectIdentifier(tcls)) {
+            patched.insert(ObjectIdentifier(tcls))
+            let sel = #selector(NSTableView.canDragRows(with:at:))
+            let block: @convention(block) (NSTableView, IndexSet, NSPoint) -> Bool = { tv, rows, _ in
+                !rows.isEmpty && rows.allSatisfy { TableDragSupport.url(tv, row: $0) != nil }
+            }
+            let imp = imp_implementationWithBlock(block)
+            if !class_addMethod(tcls, sel, imp, "B@:@{CGPoint=dd}"), let m = class_getInstanceMethod(tcls, sel) {
+                method_setImplementation(m, imp)
+            }
+        }
+
+        // Datenquelle: Datei-URL je Zeile liefern
+        guard let ds = table.dataSource as? NSObject else { return }
+        let cls: AnyClass = type(of: ds)
+        guard !patched.contains(ObjectIdentifier(cls)) else { return }
+        patched.insert(ObjectIdentifier(cls))
+        if table is NSOutlineView {
+            let sel = #selector(NSOutlineViewDataSource.outlineView(_:pasteboardWriterForItem:))
+            let block: @convention(block) (AnyObject, NSOutlineView, AnyObject) -> NSPasteboardWriting? = { _, ov, item in
+                TableDragSupport.url(ov, row: ov.row(forItem: item)).map { $0 as NSURL }
+            }
+            let imp = imp_implementationWithBlock(block)
+            if !class_addMethod(cls, sel, imp, "@@:@@"), let m = class_getInstanceMethod(cls, sel) {
+                method_setImplementation(m, imp)
+            }
+        } else {
+            let sel = #selector(NSTableViewDataSource.tableView(_:pasteboardWriterForRow:))
+            let block: @convention(block) (AnyObject, NSTableView, Int) -> NSPasteboardWriting? = { _, tv, row in
+                TableDragSupport.url(tv, row: row).map { $0 as NSURL }
+            }
+            let imp = imp_implementationWithBlock(block)
+            if !class_addMethod(cls, sel, imp, "@@:@q"), let m = class_getInstanceMethod(cls, sel) {
+                method_setImplementation(m, imp)
+            }
+        }
     }
 }
