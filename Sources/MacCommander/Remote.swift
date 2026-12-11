@@ -497,10 +497,14 @@ final class SFTPClient: RemoteClient, @unchecked Sendable {
         self.password = password
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MacCommander", isDirectory: true)
-        controlDir = support.appendingPathComponent("ssh", isDirectory: true)
+        // Kurzer Pfad ohne Leerzeichen: ssh zerlegt "-o ControlPath=…" an Leerzeichen
+        // ("Application Support"), und Socket-Pfade dürfen nur ~104 Zeichen lang sein.
+        controlDir = URL(fileURLWithPath: "/tmp/maccommander-ssh-\(getuid())", isDirectory: true)
         askpass = support.appendingPathComponent("askpass.sh")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: controlDir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: controlDir.path)
         // Kleines Hilfsskript: gibt das Passwort aus der Umgebung an ssh weiter (keine Datei mit Passwort)
         let script = "#!/bin/sh\nprintf '%s\\n' \"$MC_SFTP_PW\"\n"
         try script.write(to: askpass, atomically: true, encoding: .utf8)
