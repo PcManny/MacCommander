@@ -32,8 +32,15 @@ final class PaneModel: ObservableObject {
 
     @Published var tabs: [Tab]
     @Published var activeTabID: UUID
-    @Published private(set) var items: [FileItem] = []
-    @Published var selection = Set<URL>() { didSet { if !settingProgrammatically { userChangedSelection = true } } }
+    @Published private(set) var items: [FileItem] = [] { didSet { selectedCache = nil } }
+    @Published var selection = Set<URL>() {
+        didSet {
+            selectedCache = nil
+            if !settingProgrammatically { userChangedSelection = true }
+        }
+    }
+    /// Ausgewählte Dateien, nur einmal je Änderung berechnet (wird beim Zeichnen mehrfach gebraucht)
+    private var selectedCache: [FileItem]?
     /// Wird gesetzt, wenn der Benutzer die Auswahl geändert hat (nicht beim Neuladen).
     var userChangedSelection = false
     private var settingProgrammatically = false
@@ -232,7 +239,10 @@ final class PaneModel: ObservableObject {
     // MARK: - Selection helpers
 
     var selectedItems: [FileItem] {
-        items.filter { selection.contains($0.id) && !$0.isParent }
+        if let selectedCache { return selectedCache }
+        let result = selection.isEmpty ? [] : items.filter { selection.contains($0.id) && !$0.isParent }
+        selectedCache = result
+        return result
     }
 
     var selectedURLs: [URL] { selectedItems.map(\.url) }
@@ -255,7 +265,7 @@ final class PaneModel: ObservableObject {
         Task.detached(priority: .userInitiated) {
             let result: Result<[FileItem], Error> = Result { try PaneModel.load(url, showHidden: true) }
             let free = PaneModel.volumeInfo(url)
-            await MainActor.run { [weak self] in
+            PaneModel.afterClick { [weak self] in
                 guard let self, gen == self.generation else { return }
                 self.freeSpace = free.free
                 self.volumeName = free.name
@@ -274,6 +284,13 @@ final class PaneModel: ObservableObject {
         }
     }
 
+    /// Führt etwas erst aus, wenn keine Maustaste mehr gedrückt ist. Würde die Liste mitten im Klick neu geladen,
+    /// ginge die gerade gemachte Markierung verloren (siehe AppState.activateAfterClick).
+    nonisolated static func afterClick(_ action: @escaping @MainActor () -> Void) {
+        RunLoop.main.perform(inModes: [.default]) { MainActor.assumeIsolated(action) }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
     private func reloadRemote(_ url: URL, hidden: Bool, gen: Int) {
         watcher?.cancel()
         watcher = nil
@@ -290,18 +307,21 @@ final class PaneModel: ObservableObject {
             let result: Result<[RemoteEntry], Error>
             do { result = .success(try await client.list(RemotePath.path(of: url))) }
             catch { result = .failure(error) }
-            guard gen == self.generation else { return }
-            self.isLoading = false
-            switch result {
-            case .success(let entries):
-                self.loadError = nil
-                self.allItems = entries.filter { hidden || !$0.name.hasPrefix(".") }.map { FileItem(remote: $0, in: url) }
-            case .failure(let err):
-                self.loadError = err.localizedDescription
-                self.allItems = []
+            PaneModel.afterClick { [weak self] in
+                guard let self else { return }
+                guard gen == self.generation else { return }
+                self.isLoading = false
+                switch result {
+                case .success(let entries):
+                    self.loadError = nil
+                    self.allItems = entries.filter { hidden || !$0.name.hasPrefix(".") }.map { FileItem(remote: $0, in: url) }
+                case .failure(let err):
+                    self.loadError = err.localizedDescription
+                    self.allItems = []
+                }
+                self.applySortAndFilter()
+                self.fixSelection()
             }
-            self.applySortAndFilter()
-            self.fixSelection()
         }
     }
 

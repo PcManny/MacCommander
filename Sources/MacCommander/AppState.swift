@@ -75,6 +75,18 @@ final class AppState: ObservableObject {
 
     func pane(_ side: Side) -> PaneModel { side == .left ? left : right }
 
+    /// Macht eine Seite aktiv. Nur bei echtem Wechsel, sonst zeichnet sich das ganze Fenster grundlos neu.
+    func activate(_ side: Side) {
+        if active != side { active = side }
+    }
+
+    /// Wie `activate`, aber erst nach dem Loslassen der Maustaste. Zeichnet sich die Liste neu, solange die
+    /// Taste gedrückt ist, setzt SwiftUI die alte Auswahl zurück und der Klick (z. B. mit ⌘) geht verloren.
+    func activateAfterClick(_ side: Side) {
+        guard active != side else { return }
+        PaneModel.afterClick { [weak self] in self?.activate(side) }
+    }
+
     func toggleActive() { active = (active == .left) ? .right : .left }
 
     // MARK: - Keyboard

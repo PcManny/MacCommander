@@ -25,7 +25,7 @@ struct QuickAccessBar: View {
 
     /// Navigiert in DIESER Seite und macht sie aktiv.
     private func go(_ url: URL) {
-        state.active = side
+        state.activate(side)
         pane.navigate(to: url)
     }
 
@@ -85,7 +85,7 @@ struct QuickAccessBar: View {
                 }
             }
             Divider()
-            Button("Mit Server verbinden…") { state.active = side; state.sheet = .connectServer }
+            Button("Mit Server verbinden…") { state.activate(side); state.sheet = .connectServer }
             Button("Netzwerk im Finder öffnen") {
                 NSWorkspace.shared.open(URL(fileURLWithPath: "/Network"))
             }

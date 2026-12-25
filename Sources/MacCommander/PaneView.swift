@@ -5,7 +5,6 @@ struct PaneView: View {
     @EnvironmentObject var state: AppState
     @ObservedObject var pane: PaneModel
     let side: Side
-    var focus: FocusState<Side?>.Binding
 
     private var isActive: Bool { state.active == side }
     @State private var anchor: URL?
@@ -27,7 +26,7 @@ struct PaneView: View {
         )
         .padding(2)
         // Klick irgendwo in die Seite macht sie aktiv – ohne Gesten, damit Ziehen (Drag & Drop) funktioniert
-        .background(MouseDownDetector(onMouseDown: { state.active = side }, dragURL: { row in
+        .background(MouseDownDetector(onMouseDown: { state.activateAfterClick(side) }, dragURL: { row in
             guard pane.viewMode == .details, row >= 0, row < pane.items.count else { return nil }
             let item = pane.items[row]
             return item.isParent || item.isRemote ? nil : item.url
@@ -88,12 +87,12 @@ struct PaneView: View {
                 }
             }
         }
-        .focused(focus, equals: side)
+        .modifier(PaneFocus(state: state, side: side))
         .tableStyle(.inset(alternatesRowBackgrounds: true))
         .contextMenu(forSelectionType: URL.self) { ids in
             contextMenu(for: ids)
         } primaryAction: { ids in
-            state.active = side
+            state.activate(side)
             if let id = ids.first, let item = pane.items.first(where: { $0.id == id }) { pane.open(item) }
         }
     }
@@ -116,7 +115,7 @@ struct PaneView: View {
         .onChange(of: pane.selection) { _, _ in
             if pane.userChangedSelection {
                 pane.userChangedSelection = false
-                if !isActive { state.active = side }
+                state.activate(side)
             }
         }
         .overlay {
@@ -131,7 +130,7 @@ struct PaneView: View {
                         Button("Verbindungen öffnen…") { state.showConnections = true }
                     } else if NetworkLogin.isNetworkVolume(pane.currentURL) {
                         Button("Mit Benutzername und Passwort anmelden…") {
-                            state.active = side
+                            state.activate(side)
                             state.networkLogin(for: pane.currentURL)
                         }
                         .buttonStyle(.borderedProminent)
@@ -176,7 +175,7 @@ struct PaneView: View {
         }
         .background(Color(nsColor: .controlBackgroundColor))
         .contentShape(Rectangle())
-        .onTapGesture { state.active = side }
+        .onTapGesture { state.activate(side) }
     }
 
     @ViewBuilder
@@ -184,7 +183,7 @@ struct PaneView: View {
         let cell = gridCell(item, icons: icons)
             .contentShape(Rectangle())
             .onTapGesture { click(item) }
-            .contextMenu { contextMenu(for: pane.selection.contains(item.id) ? pane.selection : [item.id]) }
+            .contextMenu { LazyMenu { contextMenu(for: pane.selection.contains(item.id) ? pane.selection : [item.id]) } }
         if item.isParent || item.isRemote { cell } else {
             cell.onDrag { NSItemProvider(object: item.url as NSURL) }
         }
@@ -226,7 +225,7 @@ struct PaneView: View {
 
     /// Klick: auswählen (⌘ = dazu, ⇧ = Bereich), Doppelklick: öffnen
     private func click(_ item: FileItem) {
-        state.active = side
+        state.activate(side)
         let ev = NSApp.currentEvent
         if ev?.clickCount ?? 1 >= 2 {
             pane.open(item); return
@@ -252,32 +251,60 @@ struct PaneView: View {
             Button("Öffnen") {
                 items.forEach { pane.open($0) }
             }
-            Button("Ansehen") { state.active = side; state.view() }
-            Button("Informationen") { state.active = side; state.showInfo() }
+            Button("Ansehen") { state.activate(side); state.view() }
+            Button("Informationen") { state.activate(side); state.showInfo() }
             Divider()
-            Button("Kopieren nach gegenüber") { state.active = side; state.askTransfer(move: false) }
-            Button("Verschieben nach gegenüber") { state.active = side; state.askTransfer(move: true) }
-            Button("Umbenennen") { state.active = side; state.askRename() }
-            Button("Komprimieren") { state.active = side; state.compress() }
+            Button("Kopieren nach gegenüber") { state.activate(side); state.askTransfer(move: false) }
+            Button("Verschieben nach gegenüber") { state.activate(side); state.askTransfer(move: true) }
+            Button("Umbenennen") { state.activate(side); state.askRename() }
+            Button("Komprimieren") { state.activate(side); state.compress() }
             Divider()
             if !pane.isRemote {
                 Button("Per E-Mail senden") { state.sendMail(items.map(\.url)) }
                 Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting(items.map(\.url)) }
             }
-            Button("Pfad kopieren") { state.active = side; state.copyPath() }
+            Button("Pfad kopieren") { state.activate(side); state.copyPath() }
             if items.count == 1, items[0].isFolderLike {
                 Button("In neuem Tab öffnen") { pane.newTab(items[0].url) }
             }
             Divider()
-            Button(pane.isRemote ? "Löschen" : "In den Papierkorb", role: .destructive) { state.active = side; state.askDelete() }
+            Button(pane.isRemote ? "Löschen" : "In den Papierkorb", role: .destructive) { state.activate(side); state.askDelete() }
         } else {
-            Button("Neuer Ordner") { state.active = side; state.sheet = .newFolder }
-            Button("Einsetzen") { state.active = side; state.paste(move: false) }
+            Button("Neuer Ordner") { state.activate(side); state.sheet = .newFolder }
+            Button("Einsetzen") { state.activate(side); state.paste(move: false) }
             if !pane.isRemote {
-                Button("Terminal hier öffnen") { state.active = side; state.openTerminal() }
+                Button("Terminal hier öffnen") { state.activate(side); state.openTerminal() }
             }
         }
     }
+}
+
+/// Hält Tastaturfokus und aktive Seite im Gleichschritt. Bewusst ein eigener Baustein: Läge der Fokus in
+/// ContentView, würde jeder Seitenwechsel beide Listen mitten im Klick neu zeichnen und den Klick verschlucken.
+private struct PaneFocus: ViewModifier {
+    @ObservedObject var state: AppState
+    let side: Side
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .onChange(of: focused) { _, now in
+                if now { state.activateAfterClick(side) }
+            }
+            .onChange(of: state.active) { _, active in
+                if active == side, !focused { focused = true }
+            }
+            .onAppear {
+                DispatchQueue.main.async { if state.active == side { focused = true } }
+            }
+    }
+}
+
+/// Baut den Inhalt eines Kontextmenüs erst beim Öffnen auf, nicht bei jedem Klick für jede sichtbare Datei.
+private struct LazyMenu<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }
 
 // MARK: - Tabs
@@ -412,7 +439,7 @@ struct StatusLine: View {
 
     var body: some View {
         let sel = pane.selectedItems
-        let total = pane.items.filter { !$0.isParent }.count
+        let total = pane.items.count - (pane.items.first?.isParent == true ? 1 : 0)
         let selSize = sel.filter { !$0.isFolderLike }.reduce(Int64(0)) { $0 + $1.size }
         HStack(spacing: 10) {
             Circle().fill(isActive ? side.accent : .gray.opacity(0.4)).frame(width: 7, height: 7)
@@ -435,7 +462,7 @@ struct StatusLine: View {
                 Image(systemName: "network").foregroundStyle(.orange)
                 Text(pane.volumeName)
                 Button("Als Benutzer anmelden…") {
-                    state.active = side
+                    state.activate(side)
                     state.networkLogin(for: pane.currentURL)
                 }
                 .buttonStyle(.link)

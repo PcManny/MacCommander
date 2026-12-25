@@ -8,7 +8,6 @@ extension Side {
 
 struct ContentView: View {
     @EnvironmentObject var state: AppState
-    @FocusState private var focus: Side?
     @ObservedObject private var access = FullDiskAccess.shared
 
     var body: some View {
@@ -16,9 +15,9 @@ struct ContentView: View {
             ToolbarStrip()
             Divider()
             HSplitView {
-                PaneView(pane: state.left, side: .left, focus: $focus)
+                PaneView(pane: state.left, side: .left)
                     .frame(minWidth: 380)
-                PaneView(pane: state.right, side: .right, focus: $focus)
+                PaneView(pane: state.right, side: .right)
                     .frame(minWidth: 380)
             }
             .padding(6)
@@ -26,16 +25,9 @@ struct ContentView: View {
             FunctionKeyBar()
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .onChange(of: focus) { _, new in
-            if let new, new != state.active { state.active = new }
-        }
-        .onChange(of: state.active) { _, new in
-            if focus != new { focus = new }
-        }
         .onAppear {
             state.installKeyMonitor()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { FullDiskAccess.shared.checkAtLaunch() }
-            DispatchQueue.main.async { focus = state.active }
         }
         .sheet(isPresented: $state.showConnections) {
             ConnectionsView().environmentObject(state)
