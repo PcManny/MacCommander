@@ -48,7 +48,9 @@ sync; sleep 1
 hdiutil detach -quiet "$DEV" || hdiutil detach -force -quiet "$DEV"
 hdiutil convert -quiet "$WORK/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$OUT"
 rm -rf "$WORK"
-ID=$(security find-identity -v -p codesigning | awk '/Developer ID Application/ {print $2; exit}')
+# Zertifikat aus dem Anmelde-Schlüsselbund nehmen (das im System-Schlüsselbund fragt nach dem Admin-Passwort)
+ID=${SIGN_IDENTITY:-}
+[[ -n "$ID" ]] || ID=$(security find-identity -v -p codesigning ~/Library/Keychains/login.keychain-db | awk '/Developer ID Application/ {print $2; exit}')
 if [[ -n "$ID" ]]; then
   codesign --force --timestamp --sign "$ID" "$OUT"
   if xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
