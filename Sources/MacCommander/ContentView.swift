@@ -67,16 +67,16 @@ struct ToolButton: View {
             VStack(spacing: 2) {
                 Image(systemName: symbol)
                     .symbolRenderingMode(.hierarchical)
-                    .font(.system(size: 19, weight: .medium))
+                    .font(.system(size: 23, weight: .medium))
                     .foregroundStyle(color)
-                    .frame(height: 22)
+                    .frame(height: 26)
                 Text(title)
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize()
             }
-            .frame(minWidth: tight ? 34 : 46)
+            .frame(minWidth: tight ? 36 : 50)
             .padding(.horizontal, tight ? 2 : 3)
             .padding(.vertical, 3)
             .background(RoundedRectangle(cornerRadius: 7).fill(hover ? color.opacity(0.15) : .clear))
@@ -99,9 +99,9 @@ struct ViewModeControl: View {
                     let on = pane.viewMode == mode
                     Button { pane.viewMode = mode } label: {
                         Image(systemName: mode.symbol)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(on ? .white : .secondary)
-                            .frame(width: 30, height: 22)
+                            .frame(width: 32, height: 24)
                             .background(RoundedRectangle(cornerRadius: 6).fill(on
                                 ? AnyShapeStyle(LinearGradient(colors: [.blue, .purple], startPoint: .leading, endPoint: .trailing))
                                 : AnyShapeStyle(Color.clear)))
@@ -113,7 +113,7 @@ struct ViewModeControl: View {
             }
             .padding(2)
             .background(Capsule().fill(Color.gray.opacity(0.15)))
-            Text("Ansicht").font(.system(size: 10)).foregroundStyle(.secondary)
+            Text("Ansicht").font(.system(size: 11)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 4)
     }
@@ -137,8 +137,8 @@ struct HideSwitch: View {
                 .labelsHidden()
                 .tint(.purple)
                 .disabled(!enabled)
-                .frame(height: 20)
-            Text("Verstecken").font(.system(size: 10)).foregroundStyle(.secondary)
+                .frame(height: 25)
+            Text("Verstecken").font(.system(size: 11)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 4)
         .help("Ausgewählte Datei/Ordner verstecken oder wieder einblenden")

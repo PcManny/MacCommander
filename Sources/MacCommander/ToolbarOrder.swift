@@ -4,7 +4,7 @@ import SwiftUI
 enum ToolItem: String, CaseIterable {
     case back, forward, up, home, refresh
     case line1, hidden, newTab, swap, mirror
-    case line2, newFolder, print, zip, terminal, finder, path
+    case line2, newFolder, print, zip, terminal, finder, path, trash
     case line3, viewMode, connections, hide, info
 
     var isLine: Bool { self == .line1 || self == .line2 || self == .line3 }
@@ -141,7 +141,7 @@ struct ToolbarStrip: View {
         .overlay(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 if let x = model.markerX {
-                    Capsule().fill(Color.accentColor).frame(width: 3, height: 44).offset(x: x - 1.5, y: 6)
+                    Capsule().fill(Color.accentColor).frame(width: 3, height: 48).offset(x: x - 1.5, y: 6)
                 }
                 if let d = model.drag {
                     ToolItemView(item: d.item, tight: false).fixedSize().opacity(0.8)
@@ -180,7 +180,7 @@ struct ToolbarStrip: View {
             .fixedSize()
             .layoutPriority(1)
         }
-        .frame(minHeight: 43)
+        .frame(minHeight: 48)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(.bar)
@@ -280,7 +280,7 @@ struct ToolItemView: View {
     private var content: some View {
         switch item {
         case .line1, .line2, .line3:
-            Divider().frame(height: 34).padding(.horizontal, tight ? 1 : 4)
+            Divider().frame(height: 38).padding(.horizontal, tight ? 1 : 4)
         case .back:
             ToolButton(symbol: "chevron.left.circle.fill", color: .blue, title: "Zurück", help: "Zurück (⌘[)") { state.activePane.goBack() }
         case .forward:
@@ -315,6 +315,8 @@ struct ToolItemView: View {
             ToolButton(symbol: "magnifyingglass.circle.fill", color: .pink, title: "Finder", help: "Im Finder zeigen (⌘⇧R)") { state.revealInFinder() }
         case .path:
             ToolButton(symbol: "link.circle.fill", color: .cyan, title: "Pfad", help: "Pfad kopieren (⌥⌘C)") { state.copyPath() }
+        case .trash:
+            ToolButton(symbol: "trash.fill", color: .red, title: "Löschen", help: "Auswahl löschen (F8)") { state.askDelete() }
         case .viewMode:
             ViewModeControl(pane: state.activePane)
         case .connections:
