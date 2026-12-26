@@ -244,6 +244,12 @@ struct PaneView: View {
         anchor = item.id
     }
 
+    /// Rechtsklick markiert eine Datei nicht von selbst. Ohne diesen Schritt träfe der Befehl die zuvor markierte Datei.
+    private func use(_ ids: Set<URL>) {
+        state.activate(side)
+        if pane.selection != ids { pane.selection = ids }
+    }
+
     @ViewBuilder
     private func contextMenu(for ids: Set<URL>) -> some View {
         let items = pane.items.filter { ids.contains($0.id) && !$0.isParent }
@@ -251,18 +257,18 @@ struct PaneView: View {
             Button("Öffnen") {
                 items.forEach { pane.open($0) }
             }
-            Button("Ansehen") { state.activate(side); state.view() }
-            Button("Informationen") { state.activate(side); state.showInfo() }
+            Button("Ansehen") { use(ids); state.view() }
+            Button("Informationen") { use(ids); state.showInfo() }
             Divider()
             if !pane.isRemote {
                 Button("Kopieren") { state.copyToPasteboard(items.map(\.url)) }
                 Button("Einsetzen") { state.activate(side); state.paste(move: false) }
                 Divider()
             }
-            Button("Kopieren nach gegenüber") { state.activate(side); state.askTransfer(move: false) }
-            Button("Verschieben nach gegenüber") { state.activate(side); state.askTransfer(move: true) }
-            Button("Umbenennen") { state.activate(side); state.askRename() }
-            Button("Komprimieren") { state.activate(side); state.compress() }
+            Button("Kopieren nach gegenüber") { use(ids); state.askTransfer(move: false) }
+            Button("Verschieben nach gegenüber") { use(ids); state.askTransfer(move: true) }
+            Button("Umbenennen") { use(ids); state.askRename() }
+            Button("Komprimieren") { use(ids); state.compress() }
             Divider()
             if !pane.isRemote {
                 if items.contains(where: { !$0.isFolderLike }) {
@@ -271,12 +277,12 @@ struct PaneView: View {
                 Button("Per E-Mail senden") { state.sendMail(items.map(\.url)) }
                 Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting(items.map(\.url)) }
             }
-            Button("Pfad kopieren") { state.activate(side); state.copyPath() }
+            Button("Pfad kopieren") { use(ids); state.copyPath() }
             if items.count == 1, items[0].isFolderLike {
                 Button("In neuem Tab öffnen") { pane.newTab(items[0].url) }
             }
             Divider()
-            Button(pane.isRemote ? "Löschen" : "In den Papierkorb", role: .destructive) { state.activate(side); state.askDelete() }
+            Button(pane.isRemote ? "Löschen" : "In den Papierkorb", role: .destructive) { use(ids); state.askDelete() }
         } else {
             Button("Neuer Ordner") { state.activate(side); state.sheet = .newFolder }
             Button("Einsetzen") { state.activate(side); state.paste(move: false) }
