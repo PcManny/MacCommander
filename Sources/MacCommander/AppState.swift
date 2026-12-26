@@ -344,6 +344,38 @@ final class AppState: ObservableObject {
         service.perform(withItems: files)
     }
 
+    /// Druckfenster öffnen. „Abbrechen“ bricht auch die restlichen Dateien ab.
+    func printFiles(_ urls: [URL]) {
+        let files = urls.filter { $0.isFileURL && !FileItem(url: $0).isFolderLike && $0.pathExtension.lowercased() != "app" }
+        guard !files.isEmpty else { showMessage("Bitte zuerst eine Datei zum Drucken auswählen."); return }
+        // Erst das Menü schließen lassen, dann das Druckfenster zeigen
+        DispatchQueue.main.async { [self] in
+            let jobs = Printing.jobs(for: files)
+            for op in jobs.operations where !op.run() { return }
+            printWithDefaultApp(jobs.others)
+        }
+    }
+
+    /// Manche Programme drucken dann ohne Druckfenster sofort los, deshalb vorher nachfragen.
+    private func printWithDefaultApp(_ files: [URL]) {
+        let ws = NSWorkspace.shared
+        for (app, docs) in Dictionary(grouping: files, by: { ws.urlForApplication(toOpen: $0) }) {
+            let names = docs.map(\.lastPathComponent).joined(separator: ", ")
+            guard let app else { showMessage("Kein Programm zum Drucken gefunden für: \(names)"); continue }
+            let a = NSAlert()
+            a.messageText = "Mit „\(app.deletingPathExtension().lastPathComponent)“ drucken?"
+            a.informativeText = "\(names)\n\nDas Programm druckt eventuell sofort, ohne vorher ein Druckfenster zu zeigen."
+            a.addButton(withTitle: "Drucken")
+            a.addButton(withTitle: "Abbrechen")
+            guard a.runModal() == .alertFirstButtonReturn else { continue }
+            let config = NSWorkspace.OpenConfiguration()
+            config.isForPrinting = true
+            Task {
+                do { _ = try await ws.open(docs, withApplicationAt: app, configuration: config) } catch { showError(error) }
+            }
+        }
+    }
+
     func openTerminal() {
         guard !activePane.isRemote else { NSSound.beep(); return }
         let ws = NSWorkspace.shared
@@ -369,9 +401,10 @@ final class AppState: ObservableObject {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    func copyToPasteboard() {
-        let urls = activePane.selectedURLs
-        guard !urls.isEmpty, !activePane.isRemote else { NSSound.beep(); return }
+    func copyToPasteboard() { copyToPasteboard(activePane.selectedURLs) }
+
+    func copyToPasteboard(_ urls: [URL]) {
+        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { NSSound.beep(); return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects(urls as [NSURL])
     }

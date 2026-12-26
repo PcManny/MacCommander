@@ -46,6 +46,11 @@ struct AppCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
         }
 
+        CommandGroup(replacing: .printItem) {
+            Button("Drucken") { state.printFiles(state.activePane.selectedURLs) }
+                .keyboardShortcut("p")
+        }
+
         CommandMenu("Dateien") {
             Button("Ansehen (F3 / Leertaste)") { state.view() }
             Button("Bearbeiten (F4)") { state.edit() }

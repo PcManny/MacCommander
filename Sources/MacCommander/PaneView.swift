@@ -254,12 +254,20 @@ struct PaneView: View {
             Button("Ansehen") { state.activate(side); state.view() }
             Button("Informationen") { state.activate(side); state.showInfo() }
             Divider()
+            if !pane.isRemote {
+                Button("Kopieren") { state.copyToPasteboard(items.map(\.url)) }
+                Button("Einsetzen") { state.activate(side); state.paste(move: false) }
+                Divider()
+            }
             Button("Kopieren nach gegenüber") { state.activate(side); state.askTransfer(move: false) }
             Button("Verschieben nach gegenüber") { state.activate(side); state.askTransfer(move: true) }
             Button("Umbenennen") { state.activate(side); state.askRename() }
             Button("Komprimieren") { state.activate(side); state.compress() }
             Divider()
             if !pane.isRemote {
+                if items.contains(where: { !$0.isFolderLike }) {
+                    Button("Drucken") { state.printFiles(items.map(\.url)) }
+                }
                 Button("Per E-Mail senden") { state.sendMail(items.map(\.url)) }
                 Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting(items.map(\.url)) }
             }
