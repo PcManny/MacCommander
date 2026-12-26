@@ -44,41 +44,6 @@ struct ContentView: View {
 
 // MARK: - Werkzeugleiste
 
-struct ToolbarStrip: View {
-    @EnvironmentObject var state: AppState
-
-    var body: some View {
-        HStack(spacing: 4) {
-            // Schmales Fenster: erst enger zusammenrücken, dann seitlich schieben statt abschneiden
-            ViewThatFits(in: .horizontal) {
-                ToolbarRow(tight: false)
-                ToolbarRow(tight: true)
-                ScrollView(.horizontal, showsIndicators: true) { ToolbarRow(tight: true) }
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(AppInfo.versionText)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(LinearGradient(colors: [.purple, .pink, .orange],
-                                                              startPoint: .leading, endPoint: .trailing)))
-                    .help("MacCommander \(AppInfo.versionText)")
-                Text("Tab ⇥ wechselt die Seite")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .fixedSize()
-            .layoutPriority(1)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.bar)
-    }
-}
-
 private struct TightToolbarKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     /// Symbolleiste mit wenig Abstand (schmales Fenster)

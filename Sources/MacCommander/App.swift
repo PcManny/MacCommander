@@ -83,6 +83,8 @@ struct AppCommands: Commands {
             Button("Aktualisieren") { state.refreshBoth() }
                 .keyboardShortcut("r")
             Divider()
+            Button("Symbolleiste anpassen …") { ToolbarModel.shared.customizing = true }
+            Divider()
             Button("Seiten tauschen") { state.swapPanes() }
                 .keyboardShortcut("u")
             Button("Gleiches Verzeichnis gegenüber") { state.mirrorPane() }
