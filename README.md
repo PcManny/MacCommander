@@ -19,6 +19,7 @@ Voraussetzung: macOS 14 (Sonoma) oder neuer, Apple-Chip oder Intel.
 - Versteckte Dateien ein-/ausblenden, Auswahl verstecken
 - Rechtsklick auf Dateien: Kopieren, Einsetzen, Drucken (auch ⌘P), per E-Mail senden
 - Symbolleiste anpassen: Rechtsklick auf die Leiste, Symbole verschieben, entfernen und hinzufügen
+- Ordner mit Finder-Tag erscheinen farbig, Einfärben per Rechtsklick → „Farbe (Tag)“
 - Drag & Drop, ZIP erstellen, Terminal hier öffnen, Pfad kopieren
 - **Verbindungen (⌘K):** FTP, FTPS (explizit und implizit), SFTP (SSH), SMB, WebDAV
   - Vorlagen für 3D-Drucker: Bambu Lab (FTPS, Port 990) und Klipper/Raspberry Pi (SFTP)
