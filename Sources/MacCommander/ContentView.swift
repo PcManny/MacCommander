@@ -49,32 +49,14 @@ struct ToolbarStrip: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            ToolButton(symbol: "chevron.left.circle.fill", color: .blue, title: "Zurück", help: "Zurück (⌘[)") { state.activePane.goBack() }
-            ToolButton(symbol: "chevron.right.circle.fill", color: .blue, title: "Vorwärts", help: "Vorwärts (⌘])") { state.activePane.goForward() }
-            ToolButton(symbol: "arrow.up.circle.fill", color: .indigo, title: "Hoch", help: "Übergeordneter Ordner (⌫)") { state.activePane.goUp() }
-            ToolButton(symbol: "house.circle.fill", color: .teal, title: "Home", help: "Benutzerordner") {
-                state.activePane.navigate(to: FileManager.default.homeDirectoryForCurrentUser)
+            // Schmales Fenster: erst enger zusammenrücken, dann seitlich schieben statt abschneiden
+            ViewThatFits(in: .horizontal) {
+                buttons(tight: false)
+                buttons(tight: true)
+                ScrollView(.horizontal, showsIndicators: true) { buttons(tight: true) }
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            ToolButton(symbol: "arrow.clockwise.circle.fill", color: .green, title: "Aktualisieren", help: "Aktualisieren (⌘R)") { state.refreshBoth() }
-            Divider().frame(height: 34).padding(.horizontal, 4)
-            ToolButton(symbol: state.showHidden ? "eye.circle.fill" : "eye.slash.circle.fill",
-                       color: state.showHidden ? .purple : .gray, title: "Versteckte Dateien",
-                       help: "Versteckte Dateien anzeigen (⌘⇧.)") { state.showHidden.toggle() }
-            ToolButton(symbol: "plus.rectangle.on.rectangle", color: .mint, title: "Neuer Tab", help: "Neuer Tab (⌘T)") { state.activePane.newTab() }
-            ToolButton(symbol: "arrow.left.arrow.right.circle.fill", color: .orange, title: "Tauschen", help: "Seiten tauschen (⌘U)") { state.swapPanes() }
-            ToolButton(symbol: "equal.circle.fill", color: .yellow, title: "Gleich", help: "Gleiches Verzeichnis gegenüber (⌘=)") { state.mirrorPane() }
-            Divider().frame(height: 34).padding(.horizontal, 4)
-            ToolButton(symbol: "folder.badge.plus", color: .yellow, title: "Ordner", help: "Neuer Ordner (F7)") { state.sheet = .newFolder }
-            ToolButton(symbol: "doc.zipper", color: .brown, title: "ZIP", help: "Komprimieren (⌘⇧K)") { state.compress() }
-            ToolButton(symbol: "terminal.fill", color: .primary, title: "Terminal", help: "Terminal hier (⌥⌘T)") { state.openTerminal() }
-            ToolButton(symbol: "magnifyingglass.circle.fill", color: .pink, title: "Finder", help: "Im Finder zeigen (⌘⇧R)") { state.revealInFinder() }
-            ToolButton(symbol: "link.circle.fill", color: .cyan, title: "Pfad", help: "Pfad kopieren (⌥⌘C)") { state.copyPath() }
-            Divider().frame(height: 34).padding(.horizontal, 4)
-            ViewModeControl(pane: state.activePane)
-            ToolButton(symbol: "server.rack", color: .indigo, title: "Verbindungen", help: "FTP, SFTP, SMB, WebDAV (⌘K)") { state.showConnections = true }
-            HideSwitch(pane: state.activePane)
-            ToolButton(symbol: "info.circle.fill", color: .blue, title: "Info", help: "Informationen zur Auswahl (⌘I)") { state.showInfo() }
-            Spacer()
+            Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 2) {
                 Text(AppInfo.versionText)
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
@@ -88,10 +70,54 @@ struct ToolbarStrip: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            .fixedSize()
+            .layoutPriority(1)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(.bar)
+    }
+
+    private func buttons(tight: Bool) -> some View {
+        HStack(spacing: tight ? 0 : 4) {
+            ToolButton(symbol: "chevron.left.circle.fill", color: .blue, title: "Zurück", help: "Zurück (⌘[)") { state.activePane.goBack() }
+            ToolButton(symbol: "chevron.right.circle.fill", color: .blue, title: "Vorwärts", help: "Vorwärts (⌘])") { state.activePane.goForward() }
+            ToolButton(symbol: "arrow.up.circle.fill", color: .indigo, title: "Hoch", help: "Übergeordneter Ordner (⌫)") { state.activePane.goUp() }
+            ToolButton(symbol: "house.circle.fill", color: .teal, title: "Home", help: "Benutzerordner") {
+                state.activePane.navigate(to: FileManager.default.homeDirectoryForCurrentUser)
+            }
+            ToolButton(symbol: "arrow.clockwise.circle.fill", color: .green, title: "Aktualisieren", help: "Aktualisieren (⌘R)") { state.refreshBoth() }
+            Divider().frame(height: 34).padding(.horizontal, tight ? 1 : 4)
+            ToolButton(symbol: state.showHidden ? "eye.circle.fill" : "eye.slash.circle.fill",
+                       color: state.showHidden ? .purple : .gray, title: tight ? "Versteckte" : "Versteckte Dateien",
+                       help: "Versteckte Dateien anzeigen (⌘⇧.)") { state.showHidden.toggle() }
+            ToolButton(symbol: "plus.rectangle.on.rectangle", color: .mint, title: "Neuer Tab", help: "Neuer Tab (⌘T)") { state.activePane.newTab() }
+            ToolButton(symbol: "arrow.left.arrow.right.circle.fill", color: .orange, title: "Tauschen", help: "Seiten tauschen (⌘U)") { state.swapPanes() }
+            ToolButton(symbol: "equal.circle.fill", color: .yellow, title: "Gleich", help: "Gleiches Verzeichnis gegenüber (⌘=)") { state.mirrorPane() }
+            Divider().frame(height: 34).padding(.horizontal, tight ? 1 : 4)
+            ToolButton(symbol: "folder.badge.plus", color: .yellow, title: "Ordner", help: "Neuer Ordner (F7)") { state.sheet = .newFolder }
+            ToolButton(symbol: "printer.fill", color: .blue, title: "Drucken", help: "Auswahl drucken (⌘P)") { state.printFiles(state.activePane.selectedURLs) }
+            ToolButton(symbol: "doc.zipper", color: .brown, title: "ZIP", help: "Komprimieren (⌘⇧K)") { state.compress() }
+            ToolButton(symbol: "terminal.fill", color: .primary, title: "Terminal", help: "Terminal hier (⌥⌘T)") { state.openTerminal() }
+            ToolButton(symbol: "magnifyingglass.circle.fill", color: .pink, title: "Finder", help: "Im Finder zeigen (⌘⇧R)") { state.revealInFinder() }
+            ToolButton(symbol: "link.circle.fill", color: .cyan, title: "Pfad", help: "Pfad kopieren (⌥⌘C)") { state.copyPath() }
+            Divider().frame(height: 34).padding(.horizontal, tight ? 1 : 4)
+            ViewModeControl(pane: state.activePane)
+            ToolButton(symbol: "server.rack", color: .indigo, title: "Verbindungen", help: "FTP, SFTP, SMB, WebDAV (⌘K)") { state.showConnections = true }
+            HideSwitch(pane: state.activePane)
+            ToolButton(symbol: "info.circle.fill", color: .blue, title: "Info", help: "Informationen zur Auswahl (⌘I)") { state.showInfo() }
+        }
+        .environment(\.tightToolbar, tight)
+        .fixedSize()
+    }
+}
+
+private struct TightToolbarKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Symbolleiste mit wenig Abstand (schmales Fenster)
+    var tightToolbar: Bool {
+        get { self[TightToolbarKey.self] }
+        set { self[TightToolbarKey.self] = newValue }
     }
 }
 
@@ -102,6 +128,7 @@ struct ToolButton: View {
     let help: String
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.tightToolbar) private var tight
 
     var body: some View {
         Button(action: action) {
@@ -117,8 +144,8 @@ struct ToolButton: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            .frame(minWidth: 46)
-            .padding(.horizontal, 3)
+            .frame(minWidth: tight ? 34 : 46)
+            .padding(.horizontal, tight ? 2 : 3)
             .padding(.vertical, 3)
             .background(RoundedRectangle(cornerRadius: 7).fill(hover ? color.opacity(0.15) : .clear))
             .contentShape(Rectangle())
