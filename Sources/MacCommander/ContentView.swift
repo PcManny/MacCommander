@@ -39,6 +39,7 @@ struct ContentView: View {
             if let p = state.progress { ProgressOverlay(info: p) }
         }
         .quickLookPreview($state.quickLookURL)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in state.refreshLocal() }
     }
 }
 

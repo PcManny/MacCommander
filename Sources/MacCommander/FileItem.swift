@@ -12,6 +12,9 @@ struct FileItem: Identifiable, Hashable, Sendable {
     let size: Int64
     let modified: Date
     let kind: String
+    /// Farbe des Finder-Tags (0 = keine) und Zeitpunkt der letzten Änderung an Tag/Symbol
+    var label = 0
+    var stamp = Date.distantPast
 
     var id: URL { url }
 
@@ -44,7 +47,8 @@ struct FileItem: Identifiable, Hashable, Sendable {
 
     static let resourceKeys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey,
-        .fileSizeKey, .totalFileSizeKey, .contentModificationDateKey, .localizedTypeDescriptionKey, .nameKey
+        .fileSizeKey, .totalFileSizeKey, .contentModificationDateKey, .localizedTypeDescriptionKey, .nameKey,
+        .labelNumberKey, .attributeModificationDateKey
     ]
 
     static func parent(of url: URL) -> FileItem {
@@ -98,6 +102,8 @@ struct FileItem: Identifiable, Hashable, Sendable {
         self.size = Int64(v?.totalFileSize ?? v?.fileSize ?? 0)
         self.modified = v?.contentModificationDate ?? .distantPast
         self.kind = v?.localizedTypeDescription ?? ""
+        self.label = v?.labelNumber ?? 0
+        self.stamp = v?.attributeModificationDate ?? .distantPast
     }
 }
 
@@ -119,9 +125,12 @@ enum IconCache {
             cache.setObject(img, forKey: k as NSString)
             return img
         }
-        let key: String = (item.isDirectory || ext.isEmpty || ext == "app") ? item.url.path : "ext:" + ext
+        let key: String = (item.isDirectory || ext.isEmpty || ext == "app") ? "\(item.url.path)|\(item.label)|\(item.stamp.timeIntervalSince1970)" : "ext:" + ext
         if let img = cache.object(forKey: key as NSString) { return img }
-        let img = NSWorkspace.shared.icon(forFile: item.url.path)
+        var img = NSWorkspace.shared.icon(forFile: item.url.path)
+        if item.isFolderLike, let tag = TagColor(rawValue: item.label), !TagColor.hasCustomIcon(item.url) {
+            img = tag.tint(img)
+        }
         img.size = NSSize(width: 32, height: 32)
         cache.setObject(img, forKey: key as NSString)
         return img

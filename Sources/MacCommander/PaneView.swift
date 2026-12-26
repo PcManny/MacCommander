@@ -52,6 +52,7 @@ struct PaneView: View {
                         .foregroundStyle(item.isHidden ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    TagDot(item: item)
                     if item.isSymlink {
                         Image(systemName: "arrowshape.turn.up.right.fill")
                             .font(.system(size: 9))
@@ -195,6 +196,7 @@ struct PaneView: View {
         if icons {
             VStack(spacing: 4) {
                 Thumb(item: item, size: 56, tint: side.accent)
+                    .overlay(alignment: .bottomTrailing) { TagDot(item: item) }
                 Text(item.displayName)
                     .font(.system(size: 11, weight: item.isFolderLike ? .semibold : .regular))
                     .multilineTextAlignment(.center)
@@ -214,6 +216,7 @@ struct PaneView: View {
                     .font(.system(size: 12, weight: item.isFolderLike ? .semibold : .regular))
                     .lineLimit(1)
                     .truncationMode(.middle)
+                TagDot(item: item)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(selected ? AnyShapeStyle(.white) : (item.isHidden ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)))
@@ -273,6 +276,15 @@ struct PaneView: View {
             if !pane.isRemote {
                 if items.contains(where: { !$0.isFolderLike }) {
                     Button("Drucken") { state.printFiles(items.map(\.url)) }
+                }
+                Menu("Farbe (Tag)") {
+                    ForEach(TagColor.allCases) { tag in
+                        Button { state.setTag(tag, on: items.map(\.url)) } label: {
+                            Label { Text(tag.name) } icon: { Image(nsImage: tag.dot) }
+                        }
+                    }
+                    Divider()
+                    Button("Keine Farbe") { state.setTag(nil, on: items.map(\.url)) }
                 }
                 Button("Per E-Mail senden") { state.sendMail(items.map(\.url)) }
                 Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting(items.map(\.url)) }

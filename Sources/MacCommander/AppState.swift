@@ -177,6 +177,19 @@ final class AppState: ObservableObject {
         pane.reload()
     }
 
+    /// Finder-Tag mit Farbe setzen oder entfernen
+    func setTag(_ color: TagColor?, on urls: [URL]) {
+        for url in urls {
+            do { try TagColor.set(color, on: url) } catch { showError(error); break }
+        }
+        refreshBoth()
+    }
+
+    /// Nach der Rückkehr aus einem anderen Programm: im Finder geänderte Tags und Symbole übernehmen
+    func refreshLocal() {
+        for pane in [left, right] where !pane.isRemote { pane.reload() }
+    }
+
     func showInfo() {
         let pane = activePane
         if let item = pane.focusedItem, !item.isParent {
