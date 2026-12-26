@@ -17,6 +17,8 @@ Voraussetzung: macOS 14 (Sonoma) oder neuer, Apple-Chip oder Intel.
 - F-Tasten: F2 Umbenennen · F3 Ansehen · F4 Bearbeiten · F5 Kopieren · F6 Verschieben · F7 Neuer Ordner · F8 Löschen
 - ⏎ öffnen, ⌫ hoch, Leertaste Quick Look, ⌘I Informationen, ⌘U Seiten tauschen
 - Versteckte Dateien ein-/ausblenden, Auswahl verstecken
+- Rechtsklick auf Dateien: Kopieren, Einsetzen, Drucken (auch ⌘P), per E-Mail senden
+- Symbolleiste anpassen: Rechtsklick auf die Leiste, Symbole verschieben, entfernen und hinzufügen
 - Drag & Drop, ZIP erstellen, Terminal hier öffnen, Pfad kopieren
 - **Verbindungen (⌘K):** FTP, FTPS (explizit und implizit), SFTP (SSH), SMB, WebDAV
   - Vorlagen für 3D-Drucker: Bambu Lab (FTPS, Port 990) und Klipper/Raspberry Pi (SFTP)
