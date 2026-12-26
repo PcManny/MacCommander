@@ -314,7 +314,7 @@ struct ToolItemView: View {
         case .finder:
             ToolButton(symbol: "magnifyingglass.circle.fill", color: .pink, title: "Finder", help: "Im Finder zeigen (⌘⇧R)") { state.revealInFinder() }
         case .path:
-            ToolButton(symbol: "link.circle.fill", color: .cyan, title: "Pfad", help: "Pfad kopieren (⌥⌘C)") { state.copyPath() }
+            ToolButton(symbol: "link.circle.fill", color: .cyan, title: "Pfad kopieren", help: "Speicherort der Auswahl als Text kopieren (⌥⌘C)") { state.copyPath() }
         case .trash:
             ToolButton(symbol: "trash.fill", color: .red, title: "Löschen", help: "Auswahl löschen (F8)") { state.askDelete() }
         case .viewMode:
