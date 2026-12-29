@@ -30,7 +30,7 @@ struct PaneView: View {
             guard pane.viewMode == .details, row >= 0, row < pane.items.count else { return nil }
             let item = pane.items[row]
             return item.isParent || item.isRemote ? nil : item.url
-        }))
+        }, onReady: { pane.area = $0 }))
     }
 
     private var fileTable: some View {
@@ -118,6 +118,7 @@ struct PaneView: View {
                 pane.userChangedSelection = false
                 state.activate(side)
             }
+            state.previewFollowsSelection(of: pane)
         }
         .overlay {
             if pane.isLoading && pane.items.count <= 1 {
@@ -166,13 +167,16 @@ struct PaneView: View {
         let columns = icons
             ? [GridItem(.adaptive(minimum: 100, maximum: 130), spacing: 6)]
             : [GridItem(.adaptive(minimum: 210), spacing: 4)]
-        return ScrollView {
+        return ScrollViewReader { proxy in ScrollView {
             LazyVGrid(columns: columns, alignment: .leading, spacing: icons ? 8 : 1) {
                 ForEach(pane.items) { item in
                     gridItem(item, icons: icons)
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pane.gridWidth = $0 }
             .padding(6)
+        }
+        .onAppear { pane.scrollGrid = { proxy.scrollTo($0) } }
         }
         .background(Color(nsColor: .controlBackgroundColor))
         .contentShape(Rectangle())
@@ -286,6 +290,7 @@ struct PaneView: View {
                     Divider()
                     Button("Keine Farbe") { state.setTag(nil, on: items.map(\.url)) }
                 }
+                Button("Teilen …") { Sharing.show(items.map(\.url)) }
                 Button("Per E-Mail senden") { state.sendMail(items.map(\.url)) }
                 Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting(items.map(\.url)) }
             }
@@ -548,10 +553,14 @@ struct MouseDownDetector: NSViewRepresentable {
     let onMouseDown: () -> Void
     /// Zeile der Liste → Datei, die beim Ziehen mitgeht (nil = Zeile nicht ziehbar)
     var dragURL: (Int) -> URL? = { _ in nil }
+    var onReady: (DetectorView) -> Void = { _ in }
+    /// Stelle des letzten Rechtsklicks im Fenster (dort erscheint das Teilen-Menü)
+    static var lastRightClick: NSPoint?
 
     func makeNSView(context: Context) -> DetectorView {
         let v = DetectorView()
         updateNSView(v, context: context)
+        onReady(v)
         return v
     }
 
@@ -578,9 +587,20 @@ struct MouseDownDetector: NSViewRepresentable {
         private func handle(_ event: NSEvent) {
             guard let w = window, event.window === w,
                   bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+            if event.type == .rightMouseDown { MouseDownDetector.lastRightClick = event.locationInWindow }
             onMouseDown?()
             if let table = tableView(at: event.locationInWindow) {
                 TableDragSupport.enable(table) { [weak self] row in self?.dragURL?(row) }
+            }
+        }
+
+        /// Die Dateiliste dieser Seite
+        var table: NSTableView? {
+            func tables(_ v: NSView) -> [NSTableView] { (v as? NSTableView).map { [$0] } ?? v.subviews.flatMap(tables) }
+            let here = convert(bounds, to: nil)
+            return window?.contentView.map(tables)?.first { t in
+                let r = t.convert(t.visibleRect, to: nil)
+                return here.contains(NSPoint(x: r.midX, y: r.midY))
             }
         }
 

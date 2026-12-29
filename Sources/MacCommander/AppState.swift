@@ -1,4 +1,5 @@
 import AppKit
+import Quartz
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -45,7 +46,7 @@ final class AppState: ObservableObject {
     }
     @Published var sheet: SheetKind?
     @Published var progress: ProgressInfo?
-    @Published var quickLookURL: URL?
+    let preview = PreviewModel()
     @Published var showConnections = false
 
     private var keyMonitor: Any?
@@ -102,8 +103,7 @@ final class AppState: ObservableObject {
     private func handleKey(_ e: NSEvent) -> Bool {
         if sheet != nil || progress != nil { return false }
         guard let win = e.window, !(win is NSPanel), win.attachedSheet == nil else {
-            if e.keyCode == 49, quickLookURL != nil { quickLookURL = nil; return true }
-            return false
+            return handlePreviewKey(e)
         }
         // Texteingabe (Filterfeld) nicht stören – außer Tab/Escape
         let typing = (win.firstResponder as? NSTextView)?.isFieldEditor == true
@@ -120,6 +120,11 @@ final class AppState: ObservableObject {
         default: break
         }
         if typing { return false }
+        // Pfeiltasten: Die Liste kann das selbst, „Kurz“ und „Symbole“ nicht
+        if mods.isEmpty, win.sheetParent == nil, activePane.viewMode != .details, let arrow = Arrow(rawValue: e.keyCode) {
+            activePane.moveSelection(arrow, skipParent: preview.isOpen)
+            return true
+        }
 
         switch (e.keyCode, mods) {
         case (99, []): view(); return true              // F3
@@ -130,7 +135,8 @@ final class AppState: ObservableObject {
         case (98, []): sheet = .newFolder; return true  // F7
         case (100, []), (51, .command): askDelete(); return true // F8 / ⌘⌫
         case (49, []): // Leertaste
-            if quickLookURL != nil { quickLookURL = nil } else { view() }
+            if e.isARepeat { return true }
+            if preview.isOpen { preview.url = nil } else { view() }
             return true
         case (36, []), (76, []): openSelection(); return true // Return
         case (51, []): activePane.goUp(); return true   // Backspace
@@ -140,6 +146,30 @@ final class AppState: ObservableObject {
         case (9, .command): paste(move: false); return true
         case (9, [.command, .option]): paste(move: true); return true
         default: return false
+        }
+    }
+
+    /// Tasten, während das Vorschaufenster vorne ist: Leertaste schließt, Pfeile blättern in der Dateiliste (wie im Finder)
+    private func handlePreviewKey(_ e: NSEvent) -> Bool {
+        guard preview.isOpen, e.window is QLPreviewPanel,
+              e.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return false }
+        if e.keyCode == 49 {
+            if !e.isARepeat { preview.url = nil }
+            return true
+        }
+        guard let arrow = Arrow(rawValue: e.keyCode) else { return false }
+        if activePane.viewMode == .details, arrow == .left || arrow == .right { return false }
+        activePane.moveSelection(arrow, skipParent: true)
+        return true
+    }
+
+    /// Offene Vorschau zeigt immer die gerade markierte Datei
+    func previewFollowsSelection(of pane: PaneModel) {
+        guard preview.isOpen else { return }
+        PaneModel.afterClick { [weak self] in
+            guard let self, self.preview.isOpen, self.activePane === pane,
+                  let item = pane.focusedItem, !item.isParent else { return }
+            self.preview.show(item, in: pane, delay: .milliseconds(300))
         }
     }
 
@@ -154,11 +184,8 @@ final class AppState: ObservableObject {
         guard let item = activePane.focusedItem, !item.isParent else { return }
         if item.isRemote {
             guard !item.isFolderLike else { NSSound.beep(); return }
-            let pane = activePane
-            Task { if let local = await pane.downloadTemp(item) { quickLookURL = local } }
-        } else {
-            quickLookURL = item.url
         }
+        preview.show(item, in: activePane)
     }
 
     /// Ausgewähltes Objekt verstecken / wieder einblenden (wie „chflags hidden“)

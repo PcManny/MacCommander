@@ -15,9 +15,10 @@ Voraussetzung: macOS 14 (Sonoma) oder neuer, Apple-Chip oder Intel.
 - Schnellleiste je Seite: Macintosh HD, Daten, Netzwerk, Benutzer, Schreibtisch, Dokumente, Downloads, Programme, iCloud Drive, Papierkorb
 - Ansichten: Liste, Kurz, Symbole (mit Vorschaubildern)
 - F-Tasten: F2 Umbenennen · F3 Ansehen · F4 Bearbeiten · F5 Kopieren · F6 Verschieben · F7 Neuer Ordner · F8 Löschen
-- ⏎ öffnen, ⌫ hoch, Leertaste Quick Look, ⌘I Informationen, ⌘U Seiten tauschen
+- ⏎ öffnen, ⌫ hoch, ⌘I Informationen, ⌘U Seiten tauschen
+- Leertaste öffnet die Vorschau, mit den Pfeiltasten blätterst du weiter, Leertaste schließt sie wieder
 - Versteckte Dateien ein-/ausblenden, Auswahl verstecken
-- Rechtsklick auf Dateien: Kopieren, Einsetzen, Drucken (auch ⌘P), per E-Mail senden
+- Rechtsklick auf Dateien: Kopieren, Einsetzen, Drucken (auch ⌘P), Teilen (AirDrop, Nachrichten …), per E-Mail senden
 - Symbolleiste anpassen: Rechtsklick auf die Leiste, Symbole verschieben, entfernen und hinzufügen
 - Ordner mit Finder-Tag erscheinen farbig, Einfärben per Rechtsklick → „Farbe (Tag)“
 - Drag & Drop, ZIP erstellen, Terminal hier öffnen, Pfad kopieren

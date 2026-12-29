@@ -52,7 +52,7 @@ struct AppCommands: Commands {
         }
 
         CommandMenu("Dateien") {
-            Button("Ansehen (F3 / Leertaste)") { state.view() }
+            Button("Vorschau (F3 / Leertaste)") { state.view() }
             Button("Bearbeiten (F4)") { state.edit() }
             Divider()
             Button("Kopieren (F5)") { state.askTransfer(move: false) }

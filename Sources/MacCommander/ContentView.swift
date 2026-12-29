@@ -1,5 +1,4 @@
 import SwiftUI
-import QuickLook
 
 extension Side {
     var accent: Color { self == .left ? Color(red: 0.16, green: 0.47, blue: 0.98) : Color(red: 1.0, green: 0.45, blue: 0.10) }
@@ -38,7 +37,7 @@ struct ContentView: View {
         .overlay {
             if let p = state.progress { ProgressOverlay(info: p) }
         }
-        .quickLookPreview($state.quickLookURL)
+        .modifier(PreviewHost(model: state.preview))
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in state.refreshLocal() }
     }
 }

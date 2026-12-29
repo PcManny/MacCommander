@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 
+/// Pfeiltasten (Rohwert = Tastencode)
+enum Arrow: UInt16 { case left = 123, right, down, up }
+
 enum Side: Hashable { case left, right }
 
 enum ViewMode: String, CaseIterable {
@@ -249,6 +252,43 @@ final class PaneModel: ObservableObject {
 
     var focusedItem: FileItem? {
         items.first { selection.contains($0.id) }
+    }
+
+    /// Fläche dieser Seite im Fenster (zum Finden der Liste) und Breite der Symbolansicht
+    weak var area: MouseDownDetector.DetectorView?
+    var gridWidth: CGFloat = 0
+    /// „Kurz“/„Symbole“: rollt eine Datei ins Bild
+    var scrollGrid: ((URL) -> Void)?
+
+    /// Spalten in „Kurz“/„Symbole“ (gleiche Maße wie in PaneView.fileGrid)
+    private var gridColumns: Int {
+        let (minimum, spacing): (CGFloat, CGFloat) = viewMode == .icons ? (100, 6) : (210, 4)
+        return max(1, Int((gridWidth + spacing) / (minimum + spacing)))
+    }
+
+    /// Markierung mit den Pfeiltasten weiterrücken. `skipParent`: nicht auf „..“ springen (dafür gibt es keine Vorschau).
+    func moveSelection(_ arrow: Arrow, skipParent: Bool) {
+        let first = skipParent && items.first?.isParent == true ? 1 : 0
+        guard items.count > first else { return }
+        let marked = items.indices.filter { selection.contains(items[$0].id) }
+        let columns = viewMode == .details ? 1 : gridColumns
+        let new: Int
+        switch arrow {
+        case .down: new = marked.last.map { $0 + columns } ?? first
+        case .right: new = marked.last.map { $0 + 1 } ?? first
+        case .up: new = marked.first.map { $0 - columns } ?? first
+        case .left: new = marked.first.map { $0 - 1 } ?? first
+        }
+        guard new >= first, new < items.count else { return }
+        let id = items[new].id
+        if viewMode == .details, let table = area?.table, new < table.numberOfRows {
+            // Über die Tabelle selbst markieren: Nur `selection` zu setzen ließ die alte Zeile mit markiert.
+            table.selectRowIndexes([new], byExtendingSelection: false)
+            table.scrollRowToVisible(new)
+        } else {
+            selection = [id]
+            scrollGrid?(id)
+        }
     }
 
     // MARK: - Loading
